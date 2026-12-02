@@ -2,8 +2,13 @@
   "format": "contactsfreeshare.published_revisions.v1",
   "revisions": [
     {
-      "version": "1.258",
+      "version": "1.259",
+      "date_display": "12/1/2026",
+      "description": "Empty MeetingData meetings can be deleted, Maryland/Delaware maps to VAcfs, and Union and Bible Studies lists can be organized."
+    },
+    {
       "date_display": "11/26/2026",
+      "version": "1.258",
       "description": "Reduced print-book note sizes are no longer floored to the book font, pb/pa line height follows the sized type, and pocket-book notes can print below 6 pt."
     },
     {
