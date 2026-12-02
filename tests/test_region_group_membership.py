@@ -39,6 +39,7 @@ class RegionGroupNameMapTests(unittest.TestCase):
 
     def test_va_fields_map_to_vacfs(self) -> None:
         self.assertEqual(region_group_name_for_field("Maryland and Delaware"), REGION_GROUP_VACFS)
+        self.assertEqual(region_group_name_for_field("Maryland/Delaware"), REGION_GROUP_VACFS)
         self.assertEqual(region_group_name_for_field("Southeast Virginia"), REGION_GROUP_VACFS)
         self.assertEqual(region_group_name_for_field("Western Virginia"), REGION_GROUP_VACFS)
         self.assertEqual(

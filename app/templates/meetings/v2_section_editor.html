@@ -20,14 +20,33 @@
                 class="meeting-heading meeting-editor-section-picker"
                 aria-label="MeetingData meeting"
               >
-                {% for meeting_section in section.field_meeting_sections %}
-                  <option
-                    value="/meetings/v2/sections/{{ meeting_section.id }}/editor"
-                    {% if meeting_section.id == section.id %}selected{% endif %}
-                  >
-                    {{ meeting_section.meeting_name }}
-                  </option>
-                {% endfor %}
+                {% if section.field_meeting_sections %}
+                  <optgroup label="Meetings">
+                    {% for meeting_section in section.field_meeting_sections %}
+                      <option
+                        value="/meetings/v2/sections/{{ meeting_section.id }}/editor"
+                        {% if meeting_section.id == section.id %}selected{% endif %}
+                      >
+                        {{ meeting_section.meeting_name }}
+                      </option>
+                    {% endfor %}
+                  </optgroup>
+                {% endif %}
+                {% if section.field_list_sections %}
+                  <optgroup label="Field lists">
+                    {% for meeting_section in section.field_list_sections %}
+                      <option
+                        value="/meetings/v2/sections/{{ meeting_section.id }}/editor"
+                        {% if meeting_section.id == section.id %}selected{% endif %}
+                      >
+                        {{ meeting_section.meeting_name }}
+                      </option>
+                    {% endfor %}
+                  </optgroup>
+                {% endif %}
+                {% if not section.is_field_end_list %}
+                <option value="__convert_to_field_list__">Convert to Field list</option>
+                {% endif %}
                 <option value="__add_field_list__">+ Add Field list</option>
                 <option value="__organize_field_lists__">Organize Field lists</option>
               </select>
@@ -857,6 +876,7 @@
       const fieldName = {{ section.field_name|tojson }};
       const currentMeetingName = {{ section.meeting_name|tojson }};
       const addFieldListSentinel = "__add_field_list__";
+      const convertToFieldListSentinel = "__convert_to_field_list__";
       const organizeFieldListsSentinel = "__organize_field_lists__";
       let fieldEndLists = {{ (section.field_end_lists or [])|tojson }};
       let pendingFallbackUrl = "";
@@ -1092,6 +1112,38 @@
 
       meetingPicker.addEventListener("change", async () => {
         const previousValue = meetingPicker.dataset.previousValue ?? "";
+        if (meetingPicker.value === convertToFieldListSentinel) {
+          if (!currentMeetingName) {
+            await showMessageDialog({
+              title: "Convert to Field list",
+              copy: "Open a Meeting first, then convert it to a Field list.",
+            });
+            meetingPicker.value = previousValue;
+            return;
+          }
+          const confirmed = await requestOptionDialog({
+            title: "Convert to Field list",
+            copy: `Convert “${currentMeetingName}” from a Meeting to a Field list? It will print at the end of ${fieldName} and appear in Organize Field lists. MeetingData rows stay in place.`,
+            label: "Meeting name",
+            requireInput: false,
+            submitLabel: "Convert",
+          });
+          meetingPicker.value = previousValue;
+          if (!confirmed) return;
+          try {
+            await callOptionApi("/meetings/v2/field-end-lists/convert", {
+              field_name: fieldName,
+              meeting_name: currentMeetingName,
+            });
+            window.location.reload();
+          } catch (error) {
+            await showMessageDialog({
+              title: "Convert to Field list",
+              copy: error.message || "Unable to convert this Meeting to a Field list.",
+            });
+          }
+          return;
+        }
         if (meetingPicker.value === addFieldListSentinel) {
           const nextValue = await requestOptionDialog({
             title: "Add Field list",

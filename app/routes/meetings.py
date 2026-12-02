@@ -20,6 +20,7 @@ from app.services.google_sync_service import is_editing_allowed
 from app.services.google_sync_service import mark_meetingdata_for_drive_export
 from app.services.field_end_list_service import (
     add_field_end_list,
+    convert_meetings_to_field_end_lists,
     delete_field_end_list,
     list_field_end_lists,
     rename_field_end_list,
@@ -311,6 +312,25 @@ async def meeting_v2_add_field_end_list(request: Request):
     return JSONResponse(saved)
 
 
+@router.post("/v2/field-end-lists/convert")
+async def meeting_v2_convert_meetings_to_field_end_lists(request: Request):
+    if not is_editing_allowed():
+        return JSONResponse({"error": "The app is in NO-EDIT mode."}, status_code=403)
+    form = await request.form()
+    field_name = str(form.get("field_name") or "")
+    meeting_names = [str(value) for value in form.getlist("meeting_names") if str(value).strip()]
+    if not meeting_names:
+        meeting_name = str(form.get("meeting_name") or "").strip()
+        if meeting_name:
+            meeting_names = [meeting_name]
+    try:
+        lists = convert_meetings_to_field_end_lists(field_name, meeting_names)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    _export_shared_after_meeting_edit()
+    return JSONResponse({"lists": lists})
+
+
 @router.post("/v2/field-end-lists/reorder")
 async def meeting_v2_reorder_field_end_lists(request: Request):
     if not is_editing_allowed():
@@ -398,8 +418,9 @@ async def meeting_v2_remove_name_option(request: Request):
     form = await request.form()
     kind = str(form.get("kind") or "")
     value = str(form.get("value") or "")
+    field_name = str(form.get("field_name") or "")
     try:
-        removed_value = delete_meeting_v2_name_option(kind, value)
+        removed_value = delete_meeting_v2_name_option(kind, value, field_name)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     _export_shared_after_meeting_edit()
@@ -459,14 +480,28 @@ def meeting_v2_section_editor(
                 {"id": current_id, "meeting_name": section.get("meeting_name") or ""},
                 *field_meeting_sections,
             ]
-        section["field_meeting_sections"] = field_meeting_sections
-        section["field_end_lists"] = [
+        field_end_lists = [
             str(item.get("list_name") or "").strip()
             for item in list_field_end_lists(field_name)
             if str(item.get("list_name") or "").strip()
         ]
+        field_end_list_set = set(field_end_lists)
+        meetings = [
+            item
+            for item in field_meeting_sections
+            if str(item.get("meeting_name") or "").strip() not in field_end_list_set
+        ]
+        sections_by_name = {
+            str(item.get("meeting_name") or "").strip(): item
+            for item in field_meeting_sections
+            if str(item.get("meeting_name") or "").strip()
+        }
+        lists = [sections_by_name[name] for name in field_end_lists if name in sections_by_name]
+        section["field_meeting_sections"] = meetings
+        section["field_list_sections"] = lists
+        section["field_end_lists"] = field_end_lists
         meeting_name = str(section.get("meeting_name") or "").strip()
-        section["is_field_end_list"] = meeting_name in section["field_end_lists"]
+        section["is_field_end_list"] = meeting_name in field_end_list_set
         row_colors = get_meeting_v2_row_colors()
         google_sync = get_google_sync_summary()
         _log_meeting_route("editor loaded google sync")

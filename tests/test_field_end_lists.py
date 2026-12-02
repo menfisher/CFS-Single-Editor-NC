@@ -6,9 +6,21 @@ import fitz
 
 from app.database import fetch_all, fetch_one, get_connection, initialize_database, set_request_db_path
 from app.services.address_book_pdf_service import build_address_book_pdf, matching_contacts_meetings
-from app.services.field_end_list_service import add_field_end_list, delete_field_end_list, rename_field_end_list, reorder_field_end_lists
+from app.services.field_end_list_service import (
+    add_field_end_list,
+    convert_meetings_to_field_end_lists,
+    delete_field_end_list,
+    is_field_end_list,
+    rename_field_end_list,
+    reorder_field_end_lists,
+)
 from app.services.field_list_service import _field_list_picker_payload
-from app.services.meeting_v2_service import list_meeting_v2_sections
+from app.services.meeting_v2_service import (
+    add_meeting_v2_cell,
+    create_meeting_v2_section,
+    get_meeting_v2_section_editor,
+    list_meeting_v2_sections,
+)
 
 
 class FieldEndListServiceTests(unittest.TestCase):
@@ -62,6 +74,45 @@ class FieldEndListServiceTests(unittest.TestCase):
                 ("Workers",),
             ),
             [],
+        )
+
+    def test_existing_meeting_converts_to_a_field_list_without_losing_rows(self) -> None:
+        section_id = create_meeting_v2_section("Maryland/Delaware", "BIBLE STUDIES 2026")
+        row_id = get_meeting_v2_section_editor(section_id)["rows"][0]["id"]
+        add_meeting_v2_cell(section_id, row_id)
+        cell_count = len(fetch_all("SELECT id FROM meeting_row_cells_v2 WHERE row_id = ?", (row_id,)))
+        self.assertGreater(cell_count, 0)
+        saved = add_field_end_list("Maryland/Delaware", "bible studies 2026")
+        self.assertEqual(int(saved.get("section_id") or 0), section_id)
+        self.assertEqual(saved.get("list_name"), "BIBLE STUDIES 2026")
+        self.assertTrue(is_field_end_list("Maryland/Delaware", "BIBLE STUDIES 2026"))
+        self.assertEqual(
+            len(fetch_all("SELECT id FROM meeting_row_cells_v2 WHERE row_id = ?", (row_id,))),
+            cell_count,
+        )
+
+    def test_convert_meetings_to_field_lists_keeps_requested_order(self) -> None:
+        create_meeting_v2_section("Maryland/Delaware", "BIBLE STUDIES 2026")
+        create_meeting_v2_section("Maryland/Delaware", "UNION MEETING - BALTIMORE & DC")
+        create_meeting_v2_section("Maryland/Delaware", "UNION MEETING - EASTERN SHORE")
+        create_meeting_v2_section("Maryland/Delaware", "UNION MEETING - NW VA")
+        lists = convert_meetings_to_field_end_lists(
+            "Maryland/Delaware",
+            [
+                "BIBLE STUDIES 2026",
+                "UNION MEETING - BALTIMORE & DC",
+                "UNION MEETING - EASTERN SHORE",
+                "UNION MEETING - NW VA",
+            ],
+        )
+        self.assertEqual(
+            [item["list_name"] for item in lists],
+            [
+                "BIBLE STUDIES 2026",
+                "UNION MEETING - BALTIMORE & DC",
+                "UNION MEETING - EASTERN SHORE",
+                "UNION MEETING - NW VA",
+            ],
         )
 
     def test_orphaned_field_list_gets_a_meetingdata_section(self) -> None:

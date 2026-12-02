@@ -124,17 +124,18 @@ def add_field_end_list(field_name: str, list_name: str) -> dict:
             int(already.get("sort_order") or 0),
             section_id,
         )
-    meeting_conflict = fetch_all(
+    existing_section = fetch_one(
         """
         SELECT meeting_name
         FROM meeting_sections_v2
         WHERE field_name = ? AND lower(meeting_name) = lower(?)
+        ORDER BY id
         LIMIT 1
         """,
         (field, name),
     )
-    if meeting_conflict:
-        raise ValueError("That name is already used by a Meeting in the selected Field.")
+    if existing_section:
+        name = _clean(existing_section.get("meeting_name")) or name
     next_order = max((int(item.get("sort_order") or 0) for item in existing), default=0) + 1
     with get_connection() as conn:
         cursor = conn.execute(
@@ -148,6 +149,24 @@ def add_field_end_list(field_name: str, list_name: str) -> dict:
         conn.commit()
     section_id = ensure_field_end_list_section(field, name)
     return _field_list_payload(list_id, field, name, next_order, section_id)
+
+
+def convert_meetings_to_field_end_lists(field_name: str, meeting_names: list[str]) -> list[dict]:
+    field = _clean(field_name)
+    names = [_clean(name) for name in meeting_names if _clean(name)]
+    if not field:
+        raise ValueError("Select a Field first.")
+    if not names:
+        raise ValueError("Select a Meeting to convert first.")
+    already = [_clean(item.get("list_name")) for item in list_field_end_lists(field)]
+    saved = [add_field_end_list(field, name) for name in names]
+    requested = [_clean(item.get("list_name")) for item in saved]
+    if not already:
+        next_order = requested
+    else:
+        appended = [name for name in requested if name and name not in already]
+        next_order = already + appended
+    return reorder_field_end_lists(field, next_order)
 
 
 def _fallback_editor_url(field_name: str, excluded_section_id: int | None = None) -> str:

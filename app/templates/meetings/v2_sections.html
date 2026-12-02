@@ -442,11 +442,15 @@
             return;
           }
           try {
-            await callOptionApi("/meetings/v2/section-name-options/remove", { kind: "meeting", value: previousValue });
-            allMeetings.splice(0, allMeetings.length, ...allMeetings.filter((item) => item !== previousValue));
+            const scopedField = fieldSelect.value;
+            await callOptionApi("/meetings/v2/section-name-options/remove", { kind: "meeting", value: previousValue, field_name: scopedField });
             Object.keys(meetingsByField).forEach((fieldName) => {
+              if (scopedField && fieldName !== scopedField) return;
               meetingsByField[fieldName] = (meetingsByField[fieldName] || []).filter((item) => item !== previousValue);
             });
+            if (!Object.values(meetingsByField).some((items) => (items || []).includes(previousValue))) {
+              allMeetings.splice(0, allMeetings.length, ...allMeetings.filter((item) => item !== previousValue));
+            }
             renderMeetingOptions(fieldSelect.value, "");
             meetingSelect.dataset.previousValue = "";
             form.requestSubmit();

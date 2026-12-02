@@ -2051,37 +2051,60 @@ def create_meeting_v2_section(field_name: str, meeting_name: str) -> int:
     return section_id
 
 
-def delete_meeting_v2_name_option(kind: str, value: str) -> str:
+def delete_meeting_v2_name_option(kind: str, value: str, field_name: str = "") -> str:
     ensure_meeting_v2_sections()
     normalized_kind = str(kind or "").strip().lower()
     normalized_value = str(value or "").strip()
+    normalized_field = str(field_name or "").strip() if normalized_kind == "meeting" else ""
     if normalized_kind not in {"field", "meeting"}:
         raise ValueError("Invalid MeetingData option kind.")
     if not normalized_value:
         raise ValueError("Select a value to delete first.")
 
     column_name = "field_name" if normalized_kind == "field" else "meeting_name"
-    in_use = fetch_one(
-        f"""
-        SELECT COUNT(*) AS count
-        FROM meeting_sections_v2
-        WHERE {column_name} = ?
-        """,
-        (normalized_value,),
-    )
-    in_use_count = int(in_use["count"]) if in_use else 0
-    if in_use_count > 0:
-        label = "Field" if normalized_kind == "field" else "Meeting"
-        raise ValueError(f"{label} groups must have no MeetingData sections before they can be deleted.")
+    where_sql = f"s.{column_name} = ?"
+    params: tuple[str, ...] = (normalized_value,)
+    if normalized_field:
+        where_sql += " AND s.field_name = ?"
+        params = (normalized_value, normalized_field)
 
     with get_connection() as conn:
-        conn.execute(
-            """
-            DELETE FROM meeting_section_name_options
-            WHERE kind = ? AND value = ?
+        in_use = conn.execute(
+            f"""
+            SELECT COUNT(c.id) AS count
+            FROM meeting_sections_v2 s
+            JOIN meeting_section_rows_v2 r ON r.section_id = s.id
+            JOIN meeting_row_cells_v2 c ON c.row_id = r.id
+            WHERE {where_sql}
             """,
-            (normalized_kind, normalized_value),
-        )
+            params,
+        ).fetchone()
+        if in_use and int(in_use["count"] or 0) > 0:
+            label = "Field" if normalized_kind == "field" else "Meeting"
+            raise ValueError(f"{label} groups must have no MeetingData sections before they can be deleted.")
+
+        empty_section_ids = [
+            int(row["id"])
+            for row in conn.execute(
+                f"SELECT s.id FROM meeting_sections_v2 s WHERE {where_sql}",
+                params,
+            ).fetchall()
+        ]
+        for section_id in empty_section_ids:
+            _delete_meeting_v2_section_if_no_cells(conn, section_id)
+
+        remaining = conn.execute(
+            f"SELECT 1 FROM meeting_sections_v2 WHERE {column_name} = ? LIMIT 1",
+            (normalized_value,),
+        ).fetchone()
+        if not remaining:
+            conn.execute(
+                """
+                DELETE FROM meeting_section_name_options
+                WHERE kind = ? AND value = ?
+                """,
+                (normalized_kind, normalized_value),
+            )
         if normalized_kind == "field":
             conn.execute(
                 """
@@ -2090,7 +2113,15 @@ def delete_meeting_v2_name_option(kind: str, value: str) -> str:
                 """,
                 (normalized_value,),
             )
-        elif normalized_kind == "meeting":
+        elif normalized_field:
+            conn.execute(
+                """
+                DELETE FROM field_end_lists
+                WHERE list_name = ? AND field_name = ?
+                """,
+                (normalized_value, normalized_field),
+            )
+        else:
             conn.execute(
                 """
                 DELETE FROM field_end_lists

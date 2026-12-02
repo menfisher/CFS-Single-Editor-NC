@@ -59,6 +59,7 @@ SCCFS_FIELDS = frozenset({"South Carolina"})
 VACFS_FIELDS = frozenset(
     {
         "Maryland and Delaware",
+        "Maryland/Delaware",
         "Southeast Virginia",
         "Western Virginia",
         "Northern Virginia and Fredericksburg",
