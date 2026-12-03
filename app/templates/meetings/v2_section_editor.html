@@ -930,7 +930,37 @@
           ? payload.lists.map((item) => String(item.list_name || "").trim()).filter(Boolean)
           : fallbackNames;
         fieldEndLists = savedLists.slice();
+        syncFieldListPickerOptions(fieldEndLists);
         return fieldEndLists;
+      };
+
+      const syncFieldListPickerOptions = (listNames) => {
+        if (!meetingPicker) return;
+        const names = (listNames || []).map((name) => String(name || "").trim()).filter(Boolean);
+        const groups = Array.from(meetingPicker.querySelectorAll("optgroup"));
+        let group = groups.find((node) => node.label === "Field lists");
+        const existing = new Map();
+        if (group) {
+          Array.from(group.querySelectorAll("option")).forEach((option) => {
+            existing.set((option.textContent || "").trim(), option);
+          });
+        }
+        if (!names.length) {
+          group?.remove();
+          return;
+        }
+        if (!group) {
+          group = document.createElement("optgroup");
+          group.label = "Field lists";
+          const firstSentinel = Array.from(meetingPicker.options).find((option) => String(option.value || "").startsWith("__"));
+          meetingPicker.insertBefore(group, firstSentinel || null);
+        }
+        names.forEach((name) => {
+          const option = existing.get(name);
+          if (option) {
+            group.appendChild(option);
+          }
+        });
       };
 
       const updatePickerMeetingLabel = (oldName, newName) => {
@@ -1081,26 +1111,29 @@
         }
         if (fieldListOrderError) fieldListOrderError.textContent = "";
         renderFieldListOrderItems(lists);
+        let settled = false;
         const cleanup = () => {
           fieldListOrderForm.removeEventListener("submit", handleSubmit);
           fieldListOrderModal.removeEventListener("close", handleClose);
           fieldListOrderCancel?.removeEventListener("click", handleCancel);
         };
+        const finish = (value) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(value);
+        };
         const handleSubmit = (event) => {
           event.preventDefault();
-          const nextOrder = currentFieldListOrder();
-          cleanup();
-          resolve(nextOrder);
+          finish(currentFieldListOrder());
           if (fieldListOrderModal.open) fieldListOrderModal.close();
         };
         const handleCancel = () => {
-          cleanup();
-          resolve(null);
+          finish(null);
           if (fieldListOrderModal.open) fieldListOrderModal.close();
         };
         const handleClose = () => {
-          cleanup();
-          resolve(null);
+          finish(null);
         };
         fieldListOrderForm.addEventListener("submit", handleSubmit);
         fieldListOrderCancel?.addEventListener("click", handleCancel);

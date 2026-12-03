@@ -1920,9 +1920,10 @@ def get_meeting_v2_filter_options(field_filter: str = "") -> dict:
 
     field_values = order_field_names(field_values, print_order_json)
     meeting_values = order_meeting_names(meeting_values, print_order_json, str(field_filter or "").strip())
-    from app.services.field_end_list_service import field_end_list_names_by_field
+    from app.services.field_end_list_service import apply_field_end_list_order, field_end_list_names_by_field
 
     field_end_lists_by_field = field_end_list_names_by_field()
+
     for field_name, list_names in field_end_lists_by_field.items():
         field_meetings = meetings_by_field.setdefault(field_name, [])
         for list_name in list_names:
@@ -1932,6 +1933,38 @@ def get_meeting_v2_filter_options(field_filter: str = "") -> dict:
                 meeting_values.append(list_name)
 
     meetings_by_field = order_meetings_by_field(meetings_by_field, print_order_json)
+    meetings_by_field = {
+        field_name: apply_field_end_list_order(
+            field_name,
+            names,
+            field_end_lists_by_field.get(field_name) or [],
+        )
+        for field_name, names in meetings_by_field.items()
+    }
+    scoped_field = str(field_filter or "").strip()
+    if scoped_field:
+        meeting_values = apply_field_end_list_order(
+            scoped_field,
+            meeting_values,
+            field_end_lists_by_field.get(scoped_field) or [],
+        )
+    else:
+        list_name_set = {
+            list_name
+            for list_names in field_end_lists_by_field.values()
+            for list_name in list_names
+        }
+        regular_meetings = [name for name in meeting_values if name not in list_name_set]
+        ordered_lists: list[str] = []
+        seen_lists: set[str] = set()
+        for field_name in field_values:
+            for list_name in field_end_lists_by_field.get(field_name) or []:
+                if list_name in list_name_set and list_name not in seen_lists and list_name in set(meeting_values):
+                    seen_lists.add(list_name)
+                    ordered_lists.append(list_name)
+        meeting_values = regular_meetings + ordered_lists + [
+            name for name in meeting_values if name in list_name_set and name not in seen_lists
+        ]
 
     result = {
         "fields": field_values,
@@ -2265,23 +2298,34 @@ def list_meeting_v2_sections(search_text: str = "", field_filter: str = "", meet
     settings_row = fetch_one("SELECT print_order_json FROM address_book_settings WHERE id = 1")
     print_order_json = str(settings_row["print_order_json"] or "") if settings_row else ""
     field_orders, meeting_orders = print_order_lookup(print_order_json)
+    from app.services.field_end_list_service import field_end_list_names_by_field
+
+    field_end_lists_by_field = field_end_list_names_by_field()
     sections = [dict(row) for row in rows]
-    return sorted(
-        sections,
-        key=lambda section: (
-            field_orders.get(print_order_match_key(section.get("field_name")), 1_000_000),
-            str(section.get("field_name") or "").strip().lower(),
-            meeting_orders.get(
-                (
-                    print_order_match_key(section.get("field_name")),
-                    print_order_match_key(section.get("meeting_name")),
-                ),
+
+    def _section_sort_key(section: dict) -> tuple:
+        field_name = str(section.get("field_name") or "").strip()
+        meeting_name = str(section.get("meeting_name") or "").strip()
+        list_names = field_end_lists_by_field.get(field_name) or []
+        try:
+            list_order = list_names.index(meeting_name)
+            is_list = 1
+        except ValueError:
+            list_order = 0
+            is_list = 0
+        return (
+            field_orders.get(print_order_match_key(field_name), 1_000_000),
+            field_name.lower(),
+            is_list,
+            list_order if is_list else meeting_orders.get(
+                (print_order_match_key(field_name), print_order_match_key(meeting_name)),
                 1_000_000,
             ),
-            str(section.get("meeting_name") or "").strip().lower(),
+            "" if is_list else meeting_name.lower(),
             int(section.get("id") or 0),
-        ),
-    )
+        )
+
+    return sorted(sections, key=_section_sort_key)
 
 
 def get_meeting_v2_section_detail(

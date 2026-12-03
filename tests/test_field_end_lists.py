@@ -18,6 +18,7 @@ from app.services.field_list_service import _field_list_picker_payload
 from app.services.meeting_v2_service import (
     add_meeting_v2_cell,
     create_meeting_v2_section,
+    get_meeting_v2_filter_options,
     get_meeting_v2_section_editor,
     list_meeting_v2_sections,
 )
@@ -176,6 +177,31 @@ class FieldEndListServiceTests(unittest.TestCase):
                 """,
                 ("NC Eastern Field/Raleigh", "Temp Organize Renamed"),
             )
+        )
+
+    def test_meetingdata_dropdown_keeps_organized_field_list_order(self) -> None:
+        create_meeting_v2_section("NC Western Field", "ASHEVILLE")
+        add_field_end_list("NC Western Field", "Workers")
+        add_field_end_list("NC Western Field", "Friends")
+        add_field_end_list("NC Western Field", "Contacts")
+        reorder_field_end_lists("NC Western Field", ["Friends", "Contacts", "Workers"])
+        filters = get_meeting_v2_filter_options("NC Western Field")
+        self.assertEqual(
+            filters["meetings_by_field"]["NC Western Field"],
+            ["ASHEVILLE", "Friends", "Contacts", "Workers"],
+        )
+        self.assertEqual(
+            filters["meetings"][-3:],
+            ["Friends", "Contacts", "Workers"],
+        )
+        listed = [item["meeting_name"] for item in list_meeting_v2_sections("", "NC Western Field", "")]
+        self.assertEqual(
+            [name for name in listed if name in {"Friends", "Contacts", "Workers"}],
+            ["Friends", "Contacts", "Workers"],
+        )
+        self.assertNotEqual(
+            [name for name in listed if name in {"Friends", "Contacts", "Workers"}],
+            ["Contacts", "Friends", "Workers"],
         )
 
     def test_picker_prints_field_lists_after_meetings(self) -> None:

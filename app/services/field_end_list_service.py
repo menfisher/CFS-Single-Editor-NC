@@ -41,6 +41,27 @@ def field_end_list_names_by_field() -> dict[str, list[str]]:
     return grouped
 
 
+def apply_field_end_list_order(
+    field_name: str,
+    meeting_names: list[str],
+    list_names: list[str] | None = None,
+) -> list[str]:
+    names = [_clean(name) for name in meeting_names if _clean(name)]
+    ordered_lists = [
+        _clean(name)
+        for name in (
+            list_names
+            if list_names is not None
+            else field_end_list_names_by_field().get(_clean(field_name), [])
+        )
+        if _clean(name)
+    ]
+    list_set = set(ordered_lists)
+    regular = [name for name in names if name not in list_set]
+    lists = [name for name in ordered_lists if name in set(names)]
+    return regular + lists
+
+
 def is_field_end_list(field_name: object, meeting_name: object) -> bool:
     field = _clean(field_name)
     meeting = _clean(meeting_name)
