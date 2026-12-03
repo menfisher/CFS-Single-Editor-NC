@@ -488,6 +488,17 @@ def _order_field_meetings(meetings: list[dict], sort_key) -> list[dict]:
     return sorted(regular, key=sort_key) + sorted(field_end, key=_field_end_list_sort_key)
 
 
+def _annotate_field_end_list_meetings(field_name: str, meetings: list[dict], lists_by_field: dict[str, list[str]]) -> None:
+    list_names = lists_by_field.get(_clean(field_name)) or []
+    list_order = {name: index for index, name in enumerate(list_names, start=1)}
+    for meeting in meetings:
+        name = _clean(meeting.get("name"))
+        if name not in list_order:
+            continue
+        meeting["is_field_end_list"] = True
+        meeting["field_end_list_order"] = list_order[name]
+
+
 def order_address_book_fields(fields: list[dict], mode: str, raw_order_json: object) -> list[dict]:
     copied_fields = [
         {
@@ -496,6 +507,14 @@ def order_address_book_fields(fields: list[dict], mode: str, raw_order_json: obj
         }
         for field in fields
     ]
+    from app.services.field_end_list_service import field_end_list_names_by_field
+
+    try:
+        lists_by_field = field_end_list_names_by_field()
+    except Exception:
+        lists_by_field = {}
+    for field in copied_fields:
+        _annotate_field_end_list_meetings(_clean(field.get("name")), field.get("meetings") or [], lists_by_field)
     if mode != "custom":
         for field in copied_fields:
             field["meetings"] = _order_field_meetings(

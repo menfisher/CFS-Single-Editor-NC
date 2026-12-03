@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,7 +6,12 @@ from pathlib import Path
 import fitz
 
 from app.database import fetch_all, fetch_one, get_connection, initialize_database, set_request_db_path
-from app.services.address_book_pdf_service import build_address_book_pdf, matching_contacts_meetings
+from app.routes.address_book import _address_book_pdf_fields_from_context
+from app.services.address_book_pdf_service import (
+    build_address_book_pdf,
+    matching_contacts_meetings,
+    order_address_book_fields,
+)
 from app.services.field_end_list_service import (
     add_field_end_list,
     convert_meetings_to_field_end_lists,
@@ -259,6 +265,94 @@ class FieldEndListPdfTests(unittest.TestCase):
     def tearDown(self) -> None:
         set_request_db_path(None)
         self._tempdir.cleanup()
+
+    def test_pdf_keeps_organized_field_list_order_when_payload_omits_it(self) -> None:
+        add_field_end_list("NC Western Field", "Workers")
+        add_field_end_list("NC Western Field", "Friends")
+        reorder_field_end_lists("NC Western Field", ["Workers", "Friends"])
+        ordered = order_address_book_fields(
+            [
+                {
+                    "name": "NC Western Field",
+                    "meetings": [
+                        {"name": "ASHEVILLE", "contacts": []},
+                        {"name": "Friends", "is_field_end_list": True, "contacts": []},
+                        {"name": "Workers", "is_field_end_list": True, "contacts": []},
+                    ],
+                }
+            ],
+            "alphabetical",
+            "",
+        )
+        self.assertEqual(
+            [meeting["name"] for meeting in ordered[0]["meetings"]],
+            ["ASHEVILLE", "Workers", "Friends"],
+        )
+        previewed = _address_book_pdf_fields_from_context(
+            {
+                "field_list_picker_json": json.dumps(
+                    {
+                        "fields": [
+                            {
+                                "name": "NC Western Field",
+                                "meetings": [
+                                    {
+                                        "name": "Workers",
+                                        "is_field_end_list": True,
+                                        "field_end_list_order": 1,
+                                        "contacts": [],
+                                    },
+                                    {
+                                        "name": "Friends",
+                                        "is_field_end_list": True,
+                                        "field_end_list_order": 2,
+                                        "contacts": [],
+                                    },
+                                ],
+                            }
+                        ]
+                    }
+                )
+            }
+        )
+        self.assertEqual(previewed[0]["meetings"][0]["field_end_list_order"], 1)
+        self.assertEqual(previewed[0]["meetings"][1]["field_end_list_order"], 2)
+        pdf = build_address_book_pdf(
+            fields=[
+                {
+                    "name": "NC Western Field",
+                    "meetings": [
+                        {
+                            "name": "ASHEVILLE",
+                            "contacts": [{"name": "Ann Avery", "phones": [], "addresses": []}],
+                        },
+                        {
+                            "name": "Friends",
+                            "is_field_end_list": True,
+                            "contacts": [{"name": "Dee Dale", "phones": [], "addresses": []}],
+                        },
+                        {
+                            "name": "Workers",
+                            "is_field_end_list": True,
+                            "contacts": [{"name": "Cam Cole", "phones": [], "addresses": []}],
+                        },
+                    ],
+                }
+            ],
+            meeting_preview_sections=[],
+            settings={"meeting_page_mode": "one_meeting", "include_bible_study_union_info": 0},
+            layout={"trim_width_in": 8.5, "trim_height_in": 11, "base_font_size_pt": 10},
+            print_order_mode="alphabetical",
+            print_order_json="",
+        )
+        document = fitz.open(stream=pdf, filetype="pdf")
+        headings = []
+        for page in document:
+            text = page.get_text().strip()
+            first_line = text.splitlines()[0] if text else ""
+            if first_line in {"ASHEVILLE", "GASTONIA", "Workers", "Friends"}:
+                headings.append(first_line)
+        self.assertEqual(headings, ["ASHEVILLE", "Workers", "Friends"])
 
     def test_field_lists_print_after_the_fields_meetings(self) -> None:
         pdf = build_address_book_pdf(

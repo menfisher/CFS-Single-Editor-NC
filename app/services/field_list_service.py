@@ -4359,11 +4359,32 @@ def render_field_list_print_html(
     meetings = list(selected_field.get("meetings") or [])
     if selected_meeting_keys:
         meetings = [meeting for meeting in meetings if _norm_lookup(meeting.get("name")) in selected_meeting_keys]
+    from app.services.field_end_list_service import field_end_list_names_by_field
+
+    field_end_names = field_end_list_names_by_field().get(normalized_field_name) or []
+    field_end_name_set = set(field_end_names)
+    regular_meetings = [
+        meeting
+        for meeting in meetings
+        if not meeting.get("is_field_end_list") and _clean(meeting.get("name")) not in field_end_name_set
+    ]
+    list_meetings = [
+        meeting
+        for meeting in meetings
+        if meeting.get("is_field_end_list") or _clean(meeting.get("name")) in field_end_name_set
+    ]
     if _clean(order_mode).lower() == "alphabetical":
-        meetings.sort(key=lambda item: _clean(item.get("name")).lower())
+        regular_meetings.sort(key=lambda item: _clean(item.get("name")).lower())
     else:
         sort_orders = _field_list_meeting_sort_orders(normalized_field_name)
-        meetings.sort(key=lambda item: (sort_orders.get(_norm_lookup(item.get("name")), 10_000_000), _clean(item.get("name")).lower()))
+        regular_meetings.sort(key=lambda item: (sort_orders.get(_norm_lookup(item.get("name")), 10_000_000), _clean(item.get("name")).lower()))
+    list_by_name = {_clean(meeting.get("name")): meeting for meeting in list_meetings}
+    ordered_lists = [list_by_name[name] for name in field_end_names if name in list_by_name]
+    leftover_lists = [
+        meeting for meeting in list_meetings if _clean(meeting.get("name")) not in set(field_end_names)
+    ]
+    leftover_lists.sort(key=lambda item: (int(item.get("field_end_list_order") or 0), _clean(item.get("name")).lower()))
+    meetings = regular_meetings + ordered_lists + leftover_lists
 
     settings["print_meeting_home_first"] = bool(meeting_home_first)
     if int(settings.get("page_column_count") or 1) == 1:

@@ -161,6 +161,7 @@ def _address_book_pdf_fields_from_context(field_list_context: dict, *, preview_l
             "home_last_name": home_last_name,
             "line_height": meeting.get("line_height") or 0,
             "is_field_end_list": bool(meeting.get("is_field_end_list")),
+            "field_end_list_order": int(meeting.get("field_end_list_order") or 0),
             "separator": field_separator_row(enriched),
             "contacts": [
                 _address_book_pdf_contact_preview(contact)
