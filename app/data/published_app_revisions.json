@@ -2,8 +2,13 @@
   "format": "contactsfreeshare.published_revisions.v1",
   "revisions": [
     {
-      "version": "1.259",
+      "version": "1.260",
+      "date_display": "12/2/2026",
+      "description": "MeetingData Field lists keep the Organize Field lists order instead of sorting alphabetically."
+    },
+    {
       "date_display": "12/1/2026",
+      "version": "1.259",
       "description": "Empty MeetingData meetings can be deleted, Maryland/Delaware maps to VAcfs, and Union and Bible Studies lists can be organized."
     },
     {
