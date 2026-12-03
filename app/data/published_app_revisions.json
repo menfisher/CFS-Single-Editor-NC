@@ -2,8 +2,13 @@
   "format": "contactsfreeshare.published_revisions.v1",
   "revisions": [
     {
-      "version": "1.261",
+      "version": "1.262",
+      "date_display": "12/3/2026",
+      "description": "Printed phones put Home first, Address Book can include year calendars, and Field lists print with less space under the title."
+    },
+    {
       "date_display": "12/2/2026",
+      "version": "1.261",
       "description": "Printed Field lists keep the Organize Field lists order instead of sorting alphabetically."
     },
     {
