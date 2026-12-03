@@ -2349,12 +2349,14 @@ def _order_household_phones(
     phones: list[dict[str, Any]],
     priority_names: list[Any],
 ) -> list[dict[str, Any]]:
-    """Sort phones so the spouses print first, then children, then everyone else.
+    """Sort phones for the printed book.
 
-    Ordering is by each phone's owner (``owner_given_name``) against a priority
-    list of household members. Phones whose owner is not on the list keep their
-    original relative position after the recognized members. The sort is stable,
-    so multiple phones for the same person stay in their original order.
+    Home numbers print first, ahead of cell and work numbers, even when a cell
+    is stored first. After the home numbers, spouses print before children and
+    everyone else, by each phone's owner (``owner_given_name``). Phones whose
+    owner is not on that list keep their original relative position. The sort
+    is stable, so several home numbers, or several phones for one person, stay
+    in their original order.
     """
     ordered_keys: list[str] = []
     seen: set[str] = set()
@@ -2366,10 +2368,11 @@ def _order_household_phones(
     rank_of = {key: index for index, key in enumerate(ordered_keys)}
     default_rank = len(ordered_keys)
 
-    def sort_key(entry: tuple[int, dict[str, Any]]) -> tuple[int, int]:
+    def sort_key(entry: tuple[int, dict[str, Any]]) -> tuple[int, int, int]:
         original_index, phone = entry
+        home_rank = 0 if _is_home_phone_type(phone.get("type") or phone.get("phone_type")) else 1
         owner_key = _phone_label_letters(_clean(phone.get("owner_given_name"))).lower()
-        return (rank_of.get(owner_key, default_rank), original_index)
+        return (home_rank, rank_of.get(owner_key, default_rank), original_index)
 
     return [phone for _, phone in sorted(enumerate(phones), key=sort_key)]
 
@@ -4027,6 +4030,7 @@ def _field_list_print_bible_html(
     settings: dict[str, Any],
     preview_payload: dict[str, Any],
     force_render: bool = False,
+    after_contacts: bool = False,
 ) -> str:
     if not force_render and not settings.get("include_bible_study_union_info"):
         return ""
@@ -4034,6 +4038,7 @@ def _field_list_print_bible_html(
     if not rows:
         return ""
     align = _print_align_class(settings.get("bible_study_union_align"), "center")
+    after_class = " is-after-contacts" if after_contacts else ""
     row_html_parts: list[str] = []
     current_group = ""
     grouped_rows: list[dict[str, Any]] = []
@@ -4062,7 +4067,7 @@ def _field_list_print_bible_html(
         grouped_rows.append(row)
     flush_group()
     return (
-        f'<div class="print-field-list-bible-cluster print-field-list-keep-together-block align-{align}">'
+        f'<div class="print-field-list-bible-cluster print-field-list-keep-together-block align-{align}{after_class}">'
         + "".join(row_html_parts)
         + "</div>"
     )
@@ -4135,7 +4140,17 @@ def _field_list_print_meeting_contacts_html(
     append_bible: bool,
 ) -> str:
     contacts = _field_list_sorted_meeting_contacts(meeting, bool(settings.get("print_meeting_home_first")))
-    bible_html = _field_list_print_bible_html(field_name, meeting.get("name") or "", settings, preview_payload) if append_bible else ""
+    bible_html = (
+        _field_list_print_bible_html(
+            field_name,
+            meeting.get("name") or "",
+            settings,
+            preview_payload,
+            after_contacts=bool(contacts),
+        )
+        if append_bible
+        else ""
+    )
     bible_line_count = _field_list_print_bible_line_count(field_name, meeting.get("name") or "", preview_payload) + 1 if bible_html else 0
     return _field_list_print_contacts_columns_html(
         contacts,
@@ -4224,7 +4239,12 @@ def _field_list_print_meeting_block_html(
             continue
         y_in = float(item.get("y_in") or 0)
         height_in = float(item.get("height_in") or 0)
-        gap_in = 0.0 if previous_bottom is None else min(max(0.0, y_in - previous_bottom), 0.35)
+        canvas_gap = 0.0 if previous_bottom is None else max(0.0, y_in - previous_bottom)
+        previous_type = _clean(ordered_items[item_index - 1].get("item_type")) if item_index else ""
+        if previous_type == "meeting_name":
+            gap_in = min(canvas_gap, 0.02)
+        else:
+            gap_in = min(canvas_gap, 0.35)
         previous_bottom = max(y_in + height_in, y_in)
         if item_type == "meeting_name":
             item_font_size = float(settings.get("meeting_name_font_size_pt") or item.get("font_size_pt") or 12)
@@ -4713,7 +4733,7 @@ main {{
   display: none;
 }}
 .print-field-list-header {{
-  margin-bottom: 0.06in;
+  margin-bottom: 0.02in;
   text-align: center;
 }}
 .print-field-list.one-column-print .print-field-list-header {{
@@ -4733,7 +4753,7 @@ main {{
 .print-field-list-meeting-block {{
   break-inside: avoid;
   page-break-inside: avoid;
-  padding: 0.06in 0 0.08in;
+  padding: 0.02in 0 0.08in;
 }}
 .print-field-list-meeting-separator {{
   height: 0;
@@ -4755,6 +4775,9 @@ main {{
 .print-field-list-template-item.item-meeting_name,
 .print-field-list-template-item.item-meetings {{
   width: 100%;
+}}
+.print-field-list-template-item.item-meeting_name {{
+  margin-bottom: 0;
 }}
 .print-field-list.one-column-print .print-field-list-template-item.item-meeting_name {{
   width: min(100%, var(--item-width));
@@ -5011,9 +5034,12 @@ main {{
 .print-field-list-bible-cluster {{
   break-inside: avoid;
   page-break-inside: avoid;
-  margin-top: 0.18in;
+  margin-top: 0;
   width: 100%;
   font-size: {bible_study_size}pt;
+}}
+.print-field-list-bible-cluster.is-after-contacts {{
+  margin-top: 0.18in;
 }}
 .print-field-list-keep-together-block {{
   break-inside: avoid;
@@ -5123,17 +5149,19 @@ main {{
 .print-field-list-meeting-preview-flow-grid {{
   display: grid;
   grid-template-columns: repeat(28, minmax(0, 1fr));
-  gap: var(--meeting-grid-column-gap, 6px);
+  column-gap: var(--meeting-grid-column-gap, 6px);
+  row-gap: 0;
   width: 100%;
 }}
 .print-field-list-meeting-preview-flow-band {{
   display: grid;
   grid-template-columns: repeat(28, minmax(0, 1fr));
-  gap: var(--meeting-grid-column-gap, 6px);
+  column-gap: var(--meeting-grid-column-gap, 6px);
+  row-gap: 0;
   width: 100%;
 }}
 .print-field-list-meeting-preview-flow-band.is-stacked-band {{
-  margin-top: 0.04in;
+  margin-top: 0;
 }}
 .print-field-list-meeting-preview-flow-column {{
   background: transparent;
@@ -5148,7 +5176,7 @@ main {{
   text-align: right;
 }}
 .print-field-list-meeting-preview-flow-text.is-stacked-segment {{
-  margin-top: 0.12in;
+  margin-top: 0;
 }}
 .print-field-list-meeting-preview-flow-text div,
 .print-field-list-meeting-preview-flow-text p {{

@@ -169,6 +169,29 @@ class PhonePrintOrderTests(unittest.TestCase):
             ["999-000-1111", "call after 6", "111-222-3333"],
         )
 
+    def test_print_order_puts_home_phone_before_cell(self) -> None:
+        payload = _field_list_contact_payload(
+            {
+                "id": 1,
+                "family_name": "Smith",
+                "given_name": "Ada",
+                "relationships": [{"relation_type": "wife", "relation_value": "Ben"}],
+                "addresses": [],
+                "fields_list": ["NC"],
+                "meetings_list": ["OXFORD"],
+                "phones": [
+                    {"phone_type": "Mobile", "phone_value": "111-222-3333"},
+                    {"phone_type": "Home", "phone_value": "704-555-0100"},
+                    {"phone_type": "Work", "phone_value": "999-000-1111"},
+                    {"phone_type": "Mobile", "phone_value": "222-333-4444", "owner_given_name": "Ben"},
+                ],
+            }
+        )
+        self.assertEqual(
+            [item["value"] for item in payload["phones"]],
+            ["704-555-0100", "111-222-3333", "999-000-1111", "222-333-4444"],
+        )
+
     def test_household_sort_keeps_each_persons_edit_order(self) -> None:
         phones = [
             {"value": "999-000-0000", "code": "c", "owner_given_name": "Ben"},

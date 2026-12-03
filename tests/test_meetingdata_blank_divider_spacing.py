@@ -269,11 +269,14 @@ class MeetingDataBlankDividerSpacingTests(unittest.TestCase):
         self.assertGreater(hidden_guard, 0)
         self.assertLess(hidden_guard, start)
 
-    def test_print_preview_html_uses_space_before_spacer(self) -> None:
+    def test_print_preview_puts_body_directly_under_the_title(self) -> None:
         html = (_ROOT / "app/templates/meetings/v2_print_preview.html").read_text()
-        self.assertIn("print-preview-space-before", html)
-        self.assertIn("{% if not section.is_field_end_list %}", html)
-        self.assertIn("section.space_before_font_size", html)
+        heading = html.index("print-preview-heading")
+        stack = html.index("print-preview-stack")
+        between = html[heading:stack]
+        self.assertNotIn("print-preview-space-before", between)
+        self.assertIn("print-preview-title", between)
+        self.assertIn("row-gap: 0", html)
 
     def test_pdf_space_before_grows_gap_after_last_contact(self) -> None:
         size_1 = _contact_to_meetingdata_gap(1.0)

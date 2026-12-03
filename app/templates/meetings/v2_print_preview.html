@@ -150,12 +150,8 @@
     }
 
     .print-preview-heading {
-      margin-bottom: 0.04in;
-      text-align: center;
-    }
-
-    .print-preview-heading:has(+ .print-preview-space-before) {
       margin-bottom: 0;
+      text-align: center;
     }
 
     .print-preview-title {
@@ -244,7 +240,8 @@
     .print-preview-flow-grid {
       display: grid;
       grid-template-columns: repeat({{ section.print_preview.column_count }}, minmax(0, 1fr));
-      gap: {{ section.print_preview.column_gap_px }}px;
+      column-gap: {{ section.print_preview.column_gap_px }}px;
+      row-gap: 0;
       width: 100%;
       box-sizing: border-box;
     }
@@ -450,13 +447,6 @@
         <div class="print-preview-heading">
           <h1 class="print-preview-title">{{ section.meeting_name }}</h1>
         </div>
-        {% if not section.is_field_end_list %}
-        <div class="print-preview-row print-preview-space-before" style="--row-font-size-pt: {{ "%.1f"|format(section.space_before_font_size) }}pt;">
-          <div class="print-preview-grid">
-            <div class="print-preview-spacer-blank" style="grid-column: 1 / -1;"></div>
-          </div>
-        </div>
-        {% endif %}
 
         <div class="print-preview-stack">
           {% for preview_block in section.print_blocks %}

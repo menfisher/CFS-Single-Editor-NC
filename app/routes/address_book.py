@@ -323,6 +323,16 @@ def _address_book_pdf_insert_options_from_form(form) -> dict:
     }
 
 
+def _address_book_pdf_calendar_options_from_form(form) -> dict:
+    placement = str(form.get("calendar_placement") or "before_toc").strip().lower()
+    if placement not in {"before_toc", "after_index"}:
+        placement = "before_toc"
+    return {
+        "include_calendar": str(form.get("include_calendar") or "") == "1",
+        "calendar_placement": placement,
+    }
+
+
 def _address_book_pdf_selected_field_names(form) -> list[str]:
     try:
         selected_field_names = json.loads(str(form.get("print_field_names") or "[]"))
@@ -523,6 +533,7 @@ async def print_address_book_pdf_page(request: Request):
         print_order_json=str(form.get("print_order_json") or settings.get("print_order_json") or ""),
         **_address_book_pdf_cover_options_from_form(form),
         **_address_book_pdf_insert_options_from_form(form),
+        **_address_book_pdf_calendar_options_from_form(form),
     )
     filename = address_book_pdf_filename(str(form.get("book_title") or "Address Book"))
     return _redirect_after_address_book_pdf_ready(filename, pdf_bytes, saved_id)
@@ -556,6 +567,7 @@ async def print_address_book_paper_page(request: Request):
         paper_book_cut_marks=str(form.get("paper_book_cut_marks") or "1") != "0",
         **_address_book_pdf_cover_options_from_form(form),
         **_address_book_pdf_insert_options_from_form(form),
+        **_address_book_pdf_calendar_options_from_form(form),
     )
     binding_label = {
         "side_spiral": "Side_Spiral",
