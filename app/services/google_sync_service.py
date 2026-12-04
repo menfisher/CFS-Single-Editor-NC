@@ -5943,20 +5943,38 @@ def export_shared_contacts_to_google_drive() -> bool:
     return remaining_dirty_count <= 0
 
 
-def export_shared_meetingdata_to_google_drive() -> None:
+def export_shared_meetingdata_to_google_drive(*, allow_remote_import: bool = True) -> None:
     from app.services.backup_service import build_meetingdata_backup_bytes
 
-    _filename, content = build_meetingdata_backup_bytes()
     summary = get_google_sync_summary()
     state = summary.get("state") or {}
     access_token, _account_email = _get_valid_access_token()
     storage = _ensure_shared_drive_storage(access_token)
     remote_sync_state = _load_shared_sync_state(access_token, storage)
+    local_revision = _normalize_sync_revision(state.get("meetingdata_sync_revision"))
+    remote_revision = _normalize_sync_revision(remote_sync_state.get("meetingdata_sync_revision"))
+    # Two computers sharing one Google account: last Upload wins. If Drive already
+    # has a newer MeetingData snapshot, pull it first so this machine does not
+    # push stale local meetings (for example empty Calendar shells) back over it.
+    if allow_remote_import and remote_revision > local_revision:
+        imported = import_shared_meetingdata_from_google_drive(
+            access_token=access_token,
+            storage=storage,
+            remote_sync_state=remote_sync_state,
+        )
+        if imported:
+            return
+        summary = get_google_sync_summary()
+        state = summary.get("state") or {}
+        local_revision = _normalize_sync_revision(state.get("meetingdata_sync_revision"))
+        remote_sync_state = _load_shared_sync_state(access_token, storage)
+
+    _filename, content = build_meetingdata_backup_bytes()
     next_meetingdata_revision, remote_sync_state = _next_dataset_sync_revision(
         access_token,
         storage,
         revision_key="meetingdata_sync_revision",
-        local_revision=_normalize_sync_revision(state.get("meetingdata_sync_revision")),
+        local_revision=local_revision,
         remote_sync_state=remote_sync_state,
     )
     payload = json.loads(content.decode("utf-8"))
@@ -7059,7 +7077,7 @@ def import_shared_meetingdata_from_google_drive(
                     (_now_text(),),
                 )
                 conn.commit()
-        export_shared_meetingdata_to_google_drive()
+        export_shared_meetingdata_to_google_drive(allow_remote_import=False)
         return False
     if remote_meetingdata_revision <= 0 and local_meetingdata_revision <= 0:
         with get_connection() as conn:
@@ -7073,7 +7091,7 @@ def import_shared_meetingdata_from_google_drive(
                 (_now_text(),),
             )
             conn.commit()
-        export_shared_meetingdata_to_google_drive()
+        export_shared_meetingdata_to_google_drive(allow_remote_import=False)
         return False
     restore_meetingdata_backup_payload(payload)
     if remote_meetingdata_revision > 0:
