@@ -2,8 +2,13 @@
   "format": "contactsfreeshare.published_revisions.v1",
   "revisions": [
     {
-      "version": "1.262",
+      "version": "1.263",
       "date_display": "12/3/2026",
+      "description": "Upload pulls newer Drive MeetingData instead of overwriting it with an older local copy."
+    },
+    {
+      "date_display": "12/3/2026",
+      "version": "1.262",
       "description": "Printed phones put Home first, Address Book can include year calendars, and Field lists print with less space under the title."
     },
     {
