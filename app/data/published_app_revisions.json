@@ -2,8 +2,13 @@
   "format": "contactsfreeshare.published_revisions.v1",
   "revisions": [
     {
-      "version": "1.263",
+      "version": "1.264",
+      "date_display": "12/7/2026",
+      "description": "Address Book remembers Calendar placement, Print PDF can be cancelled, the open menu page is marked, and deleted Field lists stay gone."
+    },
+    {
       "date_display": "12/3/2026",
+      "version": "1.263",
       "description": "Upload pulls newer Drive MeetingData instead of overwriting it with an older local copy."
     },
     {
