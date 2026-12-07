@@ -30,6 +30,7 @@ MEETINGDATA_BACKUP_TABLES = [
     "meeting_layout_presets_v2",
     "meeting_section_layout_v2",
     "meeting_edit_log_entries",
+    "field_end_lists",
 ]
 
 CONTACT_RESTORE_DELETE_ORDER = [
@@ -65,6 +66,7 @@ MEETINGDATA_RESTORE_DELETE_ORDER = [
     "meeting_sections_v2",
     "meeting_section_name_options",
     "meeting_data_rows",
+    "field_end_lists",
 ]
 
 MEETINGDATA_RESTORE_INSERT_ORDER = [
@@ -77,6 +79,7 @@ MEETINGDATA_RESTORE_INSERT_ORDER = [
     "meeting_layout_presets_v2",
     "meeting_section_layout_v2",
     "meeting_edit_log_entries",
+    "field_end_lists",
 ]
 
 CONTACT_PHOTO_STATIC_PREFIX = "/static/uploads/contact_photos/"
@@ -290,8 +293,11 @@ def restore_meetingdata_backup_payload(payload: dict) -> dict:
 
     ensure_meeting_v2_sections()
     tables = _validate_backup_payload(payload, "meetingdata")
+    replace_field_end_lists = "field_end_lists" in tables
     with get_connection() as conn:
         for table_name in MEETINGDATA_RESTORE_DELETE_ORDER:
+            if table_name == "field_end_lists" and not replace_field_end_lists:
+                continue
             conn.execute(f"DELETE FROM {table_name}")
 
         existing_preset_ids = {
@@ -300,6 +306,8 @@ def restore_meetingdata_backup_payload(payload: dict) -> dict:
         }
         inserted_counts: dict[str, int] = {}
         for table_name in MEETINGDATA_RESTORE_INSERT_ORDER:
+            if table_name == "field_end_lists" and not replace_field_end_lists:
+                continue
             rows = list(tables.get(table_name) or [])
             if table_name == "meeting_section_layout_v2":
                 rows = [
@@ -308,5 +316,18 @@ def restore_meetingdata_backup_payload(payload: dict) -> dict:
                     if int(row.get("book_layout_preset_id") or 0) in existing_preset_ids
                 ]
             inserted_counts[table_name] = _insert_rows(conn, table_name, rows)
+        # Drop Field lists whose MeetingData section is not in this backup so an
+        # older snapshot cannot recreate deleted empty Calendar (etc.) meetings.
+        conn.execute(
+            """
+            DELETE FROM field_end_lists
+            WHERE NOT EXISTS (
+              SELECT 1
+              FROM meeting_sections_v2 s
+              WHERE s.field_name = field_end_lists.field_name
+                AND s.meeting_name = field_end_lists.list_name
+            )
+            """
+        )
         conn.commit()
     return inserted_counts

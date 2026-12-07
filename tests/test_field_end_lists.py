@@ -21,9 +21,11 @@ from app.services.field_end_list_service import (
     reorder_field_end_lists,
 )
 from app.services.field_list_service import _field_list_picker_payload
+from app.services.backup_service import restore_meetingdata_backup_payload
 from app.services.meeting_v2_service import (
     add_meeting_v2_cell,
     create_meeting_v2_section,
+    delete_meeting_v2_section,
     get_meeting_v2_filter_options,
     get_meeting_v2_section_editor,
     list_meeting_v2_sections,
@@ -182,6 +184,60 @@ class FieldEndListServiceTests(unittest.TestCase):
                 WHERE field_name = ? AND meeting_name = ?
                 """,
                 ("NC Eastern Field/Raleigh", "Temp Organize Renamed"),
+            )
+        )
+
+    def test_deleting_meetingdata_section_removes_field_list_so_it_does_not_return(self) -> None:
+        saved = add_field_end_list("Convention Dates", "2026 CALENDAR")
+        section_id = int(saved.get("section_id") or 0)
+        self.assertGreater(section_id, 0)
+        delete_meeting_v2_section(section_id)
+        listed = list_meeting_v2_sections("", "Convention Dates", "")
+        self.assertNotIn("2026 CALENDAR", [item["meeting_name"] for item in listed])
+        self.assertFalse(is_field_end_list("Convention Dates", "2026 CALENDAR"))
+
+    def test_legacy_meetingdata_restore_drops_field_lists_missing_from_backup(self) -> None:
+        keep = create_meeting_v2_section("Convention Dates", "VA & NC ANNUAL MEETINGS")
+        add_field_end_list("Convention Dates", "2026 CALENDAR")
+        add_field_end_list("Convention Dates", "2027 CALENDAR")
+        add_field_end_list("Convention Dates", "2028 CALENDAR")
+        restore_meetingdata_backup_payload(
+            {
+                "format": "contactsfreeshare.meetingdata.backup.v1",
+                "backup_kind": "meetingdata",
+                "tables": {
+                    "meeting_sections_v2": [
+                        {
+                            "id": keep,
+                            "field_name": "Convention Dates",
+                            "meeting_name": "VA & NC ANNUAL MEETINGS",
+                            "sort_order": 1,
+                            "source_legacy_start_row": None,
+                            "source_legacy_end_row": None,
+                            "notes": "",
+                        }
+                    ],
+                    "meeting_section_name_options": [
+                        {"kind": "field", "value": "Convention Dates"},
+                        {"kind": "meeting", "value": "VA & NC ANNUAL MEETINGS"},
+                    ],
+                },
+            }
+        )
+        listed = list_meeting_v2_sections("", "Convention Dates", "")
+        names = [item["meeting_name"] for item in listed]
+        self.assertNotIn("2026 CALENDAR", names)
+        self.assertNotIn("2027 CALENDAR", names)
+        self.assertNotIn("2028 CALENDAR", names)
+        self.assertFalse(is_field_end_list("Convention Dates", "2026 CALENDAR"))
+        self.assertIsNotNone(
+            fetch_one(
+                """
+                SELECT id
+                FROM meeting_sections_v2
+                WHERE field_name = ? AND meeting_name = ?
+                """,
+                ("Convention Dates", "VA & NC ANNUAL MEETINGS"),
             )
         )
 

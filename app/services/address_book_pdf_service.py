@@ -2448,12 +2448,19 @@ def _build_toc_pages(
         display_page = str(entry.page + page_offset)
         page_text_width = tw(display_page, item_size)
         target_page_index = max(0, entry.page + link_offset - 1)
-        item_text = fit(entry.meeting_heading, field_size, content_width - page_number_width - item_size)
-        item_width = tw(item_text, field_size)
+        item_text = _fit_text(
+            entry.meeting_heading,
+            field_size,
+            content_width - page_number_width - item_size,
+            font_family,
+            bold=entry.bold,
+        )
+        item_width = _text_width(item_text, field_size, font_family, bold=entry.bold)
         number_x = page_width - margin_right - page_text_width
         dots_x = margin_left + item_width + (item_size * 0.35)
         dots_width = max(0.0, number_x - dots_x)
-        dot_count = max(0, int(dots_width / max(1.0, tw(".", item_size))))
+        dot_advance = _text_width(".", item_size, font_family, bold=entry.bold)
+        dot_count = max(0, int(dots_width / max(1.0, dot_advance)))
         page.lines.append(
             _PdfLine(item_text, margin_left, y, field_size, bold=entry.bold, link_page_index=target_page_index)
         )
@@ -4420,7 +4427,6 @@ def build_address_book_pdf(
                     meeting_heading=f"{first_calendar_year + offset} Calendar",
                     page=first_calendar_page + offset,
                     is_heading_only=True,
-                    bold=False,
                 )
             )
     all_toc_entries = [*toc_entries, *([index_toc_entry] if index_toc_entry else []), *calendar_toc_entries]

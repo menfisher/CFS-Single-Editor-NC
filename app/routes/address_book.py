@@ -272,6 +272,8 @@ def _address_book_pdf_settings_from_form(form) -> dict:
         "field_separator_pages": form.get("field_separator_pages"),
         "field_separator_font_size_pt": form.get("field_separator_font_size_pt"),
         "double_column_index": form.get("double_column_index"),
+        "include_calendar": form.get("include_calendar"),
+        "calendar_placement": form.get("calendar_placement"),
         "selected_field_name": form.get("selected_field_name"),
         "selected_meeting_name": form.get("selected_meeting_name"),
     }
@@ -506,6 +508,22 @@ async def save_address_book_pdf_print_order(request: Request):
     settings["print_order_mode"] = str(form.get("print_order_mode") or settings.get("print_order_mode") or "custom")
     settings["print_order_json"] = str(form.get("print_order_json") or "")
     save_address_book_settings(settings)
+    mark_field_list_for_drive_export()
+    return JSONResponse({"ok": True})
+
+
+@router.post("/pdf/calendar")
+async def save_address_book_pdf_calendar(request: Request):
+    form = await request.form()
+    if not is_editing_allowed() and not is_non_editor_access_role():
+        return JSONResponse({"ok": False, "notice": get_edit_block_notice_key()}, status_code=403)
+
+    save_address_book_settings(
+        {
+            "include_calendar": form.get("include_calendar"),
+            "calendar_placement": form.get("calendar_placement"),
+        }
+    )
     mark_field_list_for_drive_export()
     return JSONResponse({"ok": True})
 

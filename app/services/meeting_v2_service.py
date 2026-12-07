@@ -3378,6 +3378,14 @@ def _delete_meeting_v2_section_in_conn(conn, section_id: int) -> bool:
         """,
         (section_id,),
     )
+    if field_name and meeting_name:
+        conn.execute(
+            """
+            DELETE FROM field_end_lists
+            WHERE field_name = ? AND list_name = ?
+            """,
+            (field_name, meeting_name),
+        )
 
     remaining_field = conn.execute(
         """

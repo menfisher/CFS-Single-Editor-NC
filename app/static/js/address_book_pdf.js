@@ -2391,6 +2391,11 @@ function installAddressBookPdfPrintFieldsModal(form) {
     }
   });
 
+  const dismissFieldPrint = () => {
+    window.closeBusyModal?.();
+    if (modal.open) modal.close();
+  };
+
   openButtons.forEach((openButton) => {
     openButton.addEventListener("click", (event) => {
       activeSubmitButton = openButton;
@@ -2399,9 +2404,11 @@ function installAddressBookPdfPrintFieldsModal(form) {
         return;
       }
       event.preventDefault();
+      event.stopImmediatePropagation();
+      window.closeBusyModal?.();
       render();
       modal.showModal();
-    });
+    }, true);
   });
 
   confirmButton.addEventListener("click", () => {
@@ -2420,8 +2427,8 @@ function installAddressBookPdfPrintFieldsModal(form) {
     activeSubmitButton.click();
   });
 
-  cancelButton.addEventListener("click", () => modal.close());
-  modal.addEventListener("cancel", () => modal.close());
+  cancelButton.addEventListener("click", dismissFieldPrint);
+  modal.addEventListener("cancel", dismissFieldPrint);
 }
 
 function installAddressBookPdfCoverModal(form) {
@@ -3686,6 +3693,27 @@ function installAddressBookPdfInsertFileModal(form) {
   }
 }
 
+function installAddressBookPdfCalendarChoices() {
+  const includeCheckbox = document.querySelector("[data-address-book-pdf-calendar-include]");
+  const placementInputs = document.querySelectorAll('[name="calendar_placement"]');
+  if (!includeCheckbox || !placementInputs.length) return;
+
+  const persist = () => {
+    const body = new FormData();
+    body.set("include_calendar", includeCheckbox.checked ? "1" : "0");
+    const selected = document.querySelector('[name="calendar_placement"]:checked');
+    body.set("calendar_placement", selected?.value || "before_toc");
+    return fetch("/address-book/pdf/calendar", {
+      method: "POST",
+      body,
+      credentials: "same-origin",
+    }).catch(() => {});
+  };
+
+  includeCheckbox.addEventListener("change", persist);
+  placementInputs.forEach((input) => input.addEventListener("change", persist));
+}
+
 function installAddressBookPdfPickers() {
   const palette = document.querySelector("[data-address-book-pdf-picker]");
   const fieldSelect = document.querySelector("[data-address-book-pdf-field-picker]");
@@ -3841,6 +3869,7 @@ window.addEventListener("DOMContentLoaded", () => {
   installAddressBookPdfPrintFieldsModal(form);
   installAddressBookPdfCoverModal(form);
   installAddressBookPdfInsertFileModal(form);
+  installAddressBookPdfCalendarChoices();
   installAddressBookPdfDeleteLayoutModal(form);
   const coverIncludeCheckbox = document.querySelector("[data-address-book-pdf-cover-include]");
   coverIncludeCheckbox?.addEventListener("click", (event) => event.stopPropagation());

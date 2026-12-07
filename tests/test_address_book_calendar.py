@@ -1,9 +1,12 @@
 import base64
 import re
+import tempfile
 import unittest
+from pathlib import Path
 
 import fitz
 
+from app.database import initialize_database, set_request_db_path
 from app.services.address_book_pdf_service import (
     _build_year_calendar_page,
     _calendar_outside_back_blank_count,
@@ -11,6 +14,7 @@ from app.services.address_book_pdf_service import (
     _text_width,
     build_address_book_pdf,
 )
+from app.services.field_list_service import get_address_book_settings, save_address_book_settings
 
 
 _LAYOUT = {
@@ -68,6 +72,36 @@ def _page_texts(pdf: bytes) -> list[str]:
 
 def _is_year_calendar(text: str, year: int) -> bool:
     return str(year) in text and "January" in text and "December" in text
+
+
+def _span_is_bold(span: dict) -> bool:
+    flags = int(span.get("flags") or 0)
+    font = str(span.get("font") or "").lower()
+    return bool(flags & 16) or "bold" in font
+
+
+def _toc_calendar_entries_are_bold(pdf: bytes) -> bool:
+    document = fitz.open(stream=pdf, filetype="pdf")
+    try:
+        found = {"2026 Calendar": False, "2027 Calendar": False, "2026 dots": False, "2027 dots": False}
+        for page in document:
+            for block in page.get_text("dict").get("blocks", []):
+                for line in block.get("lines", []):
+                    spans = line.get("spans") or []
+                    texts = [str(span.get("text") or "") for span in spans]
+                    joined = "".join(texts)
+                    for label in ("2026 Calendar", "2027 Calendar"):
+                        if label not in joined:
+                            continue
+                        label_spans = [span for span in spans if label in str(span.get("text") or "")]
+                        dot_spans = [span for span in spans if "." in str(span.get("text") or "")]
+                        if label_spans and all(_span_is_bold(span) for span in label_spans):
+                            found[label] = True
+                        if dot_spans and all(_span_is_bold(span) for span in dot_spans):
+                            found[f"{label[:4]} dots"] = True
+        return all(found.values())
+    finally:
+        document.close()
 
 
 def _build(**kwargs) -> bytes:
@@ -172,6 +206,7 @@ class CalendarPlacementTests(unittest.TestCase):
         contents = next(text for text in texts if "Calendar Book" in text)
         self.assertIn("2026 Calendar", contents)
         self.assertIn("2027 Calendar", contents)
+        self.assertTrue(_toc_calendar_entries_are_bold(pdf))
         self.assertIn(current_page.group(1), contents)
         self.assertIn(next_page.group(1), contents)
         contents_at = texts.index(contents)
@@ -199,3 +234,43 @@ class CalendarPlacementTests(unittest.TestCase):
         with_calendar = _page_texts(_build(include_calendar=True, calendar_placement="before_toc"))
         self.assertEqual(len(with_calendar), len(plain) + 2)
         self.assertFalse(any(_is_year_calendar(text, 2026) for text in plain))
+
+
+class CalendarChoicePersistenceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tempdir = tempfile.TemporaryDirectory()
+        set_request_db_path(Path(self._tempdir.name) / "app.sqlite3")
+        initialize_database()
+
+    def tearDown(self) -> None:
+        set_request_db_path(None)
+        self._tempdir.cleanup()
+
+    def test_calendar_choices_default_off_and_before_toc(self) -> None:
+        settings = get_address_book_settings()
+        self.assertEqual(int(settings["include_calendar"]), 0)
+        self.assertEqual(settings["calendar_placement"], "before_toc")
+
+    def test_last_calendar_choices_are_restored(self) -> None:
+        save_address_book_settings({"include_calendar": "1", "calendar_placement": "after_index"})
+        saved = get_address_book_settings()
+        self.assertEqual(int(saved["include_calendar"]), 1)
+        self.assertEqual(saved["calendar_placement"], "after_index")
+
+        save_address_book_settings({"include_calendar": "0"})
+        kept = get_address_book_settings()
+        self.assertEqual(int(kept["include_calendar"]), 0)
+        self.assertEqual(kept["calendar_placement"], "after_index")
+
+    def test_invalid_placement_keeps_the_previous_choice(self) -> None:
+        save_address_book_settings({"include_calendar": "1", "calendar_placement": "after_index"})
+        save_address_book_settings({"calendar_placement": "beside"})
+        settings = get_address_book_settings()
+        self.assertEqual(settings["calendar_placement"], "after_index")
+
+    def test_page_restores_saved_calendar_choices(self) -> None:
+        html = Path("app/templates/address_book/pdf.html").read_text()
+        js = Path("app/static/js/address_book_pdf.js").read_text()
+        self.assertIn("address_book_settings.include_calendar", html)
+        self.assertIn('address_book_settings.calendar_placement == "after_index"', html)
+        self.assertIn("/address-book/pdf/calendar", js)

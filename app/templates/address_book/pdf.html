@@ -437,16 +437,16 @@
           </div>
           <div class="address-book-pdf-calendar-block">
             <label class="address-book-pdf-check-row address-book-pdf-calendar-include-row">
-              <input type="checkbox" name="include_calendar" value="1" data-address-book-pdf-calendar-include>
+              <input type="checkbox" name="include_calendar" value="1" data-address-book-pdf-calendar-include {% if address_book_settings.include_calendar %}checked{% endif %}>
               <span>Calendar</span>
             </label>
             <div class="address-book-pdf-calendar-placement" role="radiogroup" aria-label="Calendar placement">
               <label>
-                <input type="radio" name="calendar_placement" value="before_toc" checked>
+                <input type="radio" name="calendar_placement" value="before_toc" {% if address_book_settings.calendar_placement != "after_index" %}checked{% endif %}>
                 <span>Before TOC</span>
               </label>
               <label>
-                <input type="radio" name="calendar_placement" value="after_index">
+                <input type="radio" name="calendar_placement" value="after_index" {% if address_book_settings.calendar_placement == "after_index" %}checked{% endif %}>
                 <span>After Index</span>
               </label>
             </div>
@@ -465,6 +465,7 @@
           data-address-book-pdf-print-button
           data-busy-modal-title="Creating PDF"
           data-busy-modal-copy="Building the Address Book PDF. This can take a minute."
+          data-busy-modal-cancellable="1"
         >
           Print PDF
         </button>
@@ -505,6 +506,7 @@
             data-address-book-pdf-print-paper-button
             data-busy-modal-title="Creating PDF"
             data-busy-modal-copy="Building the paper-book PDF. This can take a minute."
+            data-busy-modal-cancellable="1"
           >
             Print paper book
           </button>
@@ -725,5 +727,5 @@
 
 {% block extra_scripts %}
   <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-  <script src="/static/js/address_book_pdf.js?v=88"></script>
+  <script src="/static/js/address_book_pdf.js?v=90"></script>
 {% endblock %}
