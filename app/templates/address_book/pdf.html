@@ -557,8 +557,8 @@
         </div>
         <div class="address-book-pdf-cover-tool">
           <label class="form-label" for="address-book-pdf-cover-file">
-            Picture
-            <input id="address-book-pdf-cover-file" type="file" accept="image/*" data-address-book-pdf-cover-file>
+            Picture or PDF
+            <input id="address-book-pdf-cover-file" type="file" accept="image/*,.pdf,application/pdf" data-address-book-pdf-cover-file>
           </label>
           <label class="form-label address-book-pdf-cover-zoom-field" for="address-book-pdf-cover-zoom">
             Zoom
@@ -727,5 +727,5 @@
 
 {% block extra_scripts %}
   <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-  <script src="/static/js/address_book_pdf.js?v=90"></script>
+  <script src="/static/js/address_book_pdf.js?v=91"></script>
 {% endblock %}
