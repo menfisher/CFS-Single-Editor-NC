@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   {% include "includes/mobile_head.html" %}
   <title>{{ contact.family_name }}, {{ contact.given_name }}</title>
-  <link rel="stylesheet" href="/static/css/mobile.css?v=40">
+  <link rel="stylesheet" href="/static/css/mobile.css?v=47">
 </head>
 <body class="mobile-shell mobile-detail-page">
   {% include "includes/mobile_busy_modal.html" %}
@@ -109,7 +109,7 @@
       <div class="mobile-address-list">
         {% for item in contact.addresses %}
           <article class="mobile-address-card">
-            <div class="mobile-address-type">{{ item.address_type or ("Address " ~ item.position) }}</div>
+            <div class="mobile-address-type">{% set address_label = address_label_html(item.address_type) %}{% if address_label %}{{ address_label }}{% else %}Address {{ item.position }}{% endif %}</div>
             {% if item.formatted_lines %}
               <div class="mobile-address-lines">
                 {% for line in item.formatted_lines %}

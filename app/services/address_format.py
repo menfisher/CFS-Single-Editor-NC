@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import re
+from html import escape, unescape
+from html.parser import HTMLParser
+
+from markupsafe import Markup
 
 
 _CITY_STATE_ZIP_RE = re.compile(
@@ -15,10 +19,165 @@ _TRAILING_CITY_STATE_ZIP_RE = re.compile(
 _ADDRESS_TYPE_PREFIX_RE = re.compile(
     r"^([A-Za-z][A-Za-z0-9 /._-]{0,19}):\s*"
 )
+ADDRESS_BOOK_LABEL_SEPARATOR = " - "
 
 
 def _clean(value: object) -> str:
     return str(value or "").strip()
+
+
+_RICH_LABEL_TAG_RE = re.compile(r"<[^>]+>")
+_RICH_LABEL_EMPTY_RE = re.compile(r"<(strong|em|u)>\s*</\1>", re.IGNORECASE)
+_RICH_LABEL_TAGS = {"b": "strong", "strong": "strong", "i": "em", "em": "em", "u": "u"}
+
+
+def address_label_plain(value: object) -> str:
+    """Label text with bold, italic, and underline markup removed."""
+    text = _RICH_LABEL_TAG_RE.sub("", str(value or ""))
+    return " ".join(unescape(text).split())
+
+
+class _RichLabelParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.stack: list[str] = []
+        self._skip = 0
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        name = tag.lower()
+        if name in {"script", "style"}:
+            self._skip += 1
+            return
+        if self._skip:
+            return
+        if name in {"br", "div", "p", "li"}:
+            self.parts.append(" ")
+        mapped = _RICH_LABEL_TAGS.get(name)
+        if not mapped:
+            return
+        self.parts.append(f"<{mapped}>")
+        self.stack.append(mapped)
+
+    def handle_endtag(self, tag: str) -> None:
+        name = tag.lower()
+        if name in {"script", "style"} and self._skip:
+            self._skip -= 1
+            return
+        if self._skip:
+            return
+        mapped = _RICH_LABEL_TAGS.get(name)
+        if not mapped or mapped not in self.stack:
+            return
+        while self.stack:
+            open_tag = self.stack.pop()
+            self.parts.append(f"</{open_tag}>")
+            if open_tag == mapped:
+                break
+
+    def handle_data(self, data: str) -> None:
+        if self._skip or not data:
+            return
+        self.parts.append(escape(data))
+
+
+def address_label_stored(value: object) -> str:
+    """Keep bold, italic, and underline. Drop every other tag."""
+    parser = _RichLabelParser()
+    try:
+        parser.feed(str(value or ""))
+        parser.close()
+    except Exception:
+        return address_label_plain(value)
+    while parser.stack:
+        parser.parts.append(f"</{parser.stack.pop()}>")
+    html = " ".join("".join(parser.parts).split())
+    previous = None
+    while previous != html:
+        previous = html
+        html = _RICH_LABEL_EMPTY_RE.sub("", html)
+        html = " ".join(html.split())
+    plain = address_label_plain(html)
+    if not plain or "<" not in html:
+        return plain
+    return html
+
+
+def address_label_html(value: object) -> Markup:
+    return Markup(address_label_stored(value))
+
+
+def address_label_style_runs(value: object) -> list[dict[str, object]]:
+    """Styled pieces of a custom address label. Empty when the label has no formatting."""
+    stored = address_label_stored(value)
+    plain = address_label_plain(stored)
+    if not stored or not plain or stored == plain:
+        return []
+
+    class _RunParser(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=True)
+            self.runs: list[dict[str, object]] = []
+            self.bold = 0
+            self.italic = 0
+            self.underline = 0
+            self._skip = 0
+
+        def handle_starttag(self, tag: str, attrs) -> None:
+            name = tag.lower()
+            if name in {"script", "style"}:
+                self._skip += 1
+                return
+            if self._skip:
+                return
+            if name in {"b", "strong"}:
+                self.bold += 1
+            elif name in {"i", "em"}:
+                self.italic += 1
+            elif name == "u":
+                self.underline += 1
+
+        def handle_endtag(self, tag: str) -> None:
+            name = tag.lower()
+            if name in {"script", "style"} and self._skip:
+                self._skip -= 1
+                return
+            if self._skip:
+                return
+            if name in {"b", "strong"} and self.bold:
+                self.bold -= 1
+            elif name in {"i", "em"} and self.italic:
+                self.italic -= 1
+            elif name == "u" and self.underline:
+                self.underline -= 1
+
+        def handle_data(self, data: str) -> None:
+            if self._skip or not data:
+                return
+            run = {
+                "text": data,
+                "bold": self.bold > 0,
+                "italic": self.italic > 0,
+                "underline": self.underline > 0,
+            }
+            if self.runs:
+                previous = self.runs[-1]
+                if (
+                    previous["bold"] == run["bold"]
+                    and previous["italic"] == run["italic"]
+                    and previous["underline"] == run["underline"]
+                ):
+                    previous["text"] = f"{previous['text']}{data}"
+                    return
+            self.runs.append(run)
+
+    parser = _RunParser()
+    try:
+        parser.feed(stored)
+        parser.close()
+    except Exception:
+        return []
+    return [run for run in parser.runs if str(run.get("text") or "")]
 
 
 def split_address_type_prefix(text: str) -> tuple[str, str]:
@@ -37,7 +196,7 @@ def split_address_type_prefix(text: str) -> tuple[str, str]:
 
 
 def normalize_address_label(label: str) -> str:
-    cleaned = _clean(label)
+    cleaned = address_label_plain(label)
     if not cleaned or cleaned.lower() == "home":
         return ""
     return cleaned
@@ -333,6 +492,7 @@ def address_display_lines(
     label: str = "",
     max_width: float | None = None,
     text_width=None,
+    separator: str = ": ",
 ) -> list[str]:
     """Print lines for address book / field list.
 
@@ -340,7 +500,8 @@ def address_display_lines(
     are filled. With only one street line, prefer street + city on one line;
     if that is too wide, put city/state/ZIP on the next line. Long street
     blocks wrap at commas so lines stay inside the available address width.
-    Non-Home labels such as Work: are included in the one-line fit check.
+    Non-Home labels are included in the one-line fit check. The address book
+    uses a space, hyphen, and space after the label; other callers keep a colon.
     """
     def _fits(line: str) -> bool:
         if max_width is None or text_width is None:
@@ -352,7 +513,7 @@ def address_display_lines(
 
     parsed_label, unlabeled_value = split_address_type_prefix(value)
     address_label = normalize_address_label(label) or normalize_address_label(parsed_label)
-    prefix = f"{address_label}: " if address_label else ""
+    prefix = f"{address_label}{separator}" if address_label else ""
 
     def _with_prefix(line: str) -> str:
         if not prefix or not line:

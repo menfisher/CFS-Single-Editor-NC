@@ -74,6 +74,30 @@ class ContactsMeetingMatchTests(unittest.TestCase):
         meetings = _meetings()
         self.assertEqual(matching_contacts_meetings("CONTACTS, Trappe Area", meetings), [])
 
+    def test_hyphen_worker_suffix_still_matches_the_city_contacts_list(self) -> None:
+        meetings = _meetings() + [
+            {"name": "FRANKLIN - GA WORKERS", "contacts": [{"name": "Ada Franklin"}]},
+            {"name": "CONTACTS, Franklin Area", "contacts": [{"name": "Bea Host"}]},
+        ]
+        self.assertEqual(
+            [item["name"] for item in matching_contacts_meetings("FRANKLIN - GA WORKERS", meetings)],
+            ["CONTACTS, Franklin Area"],
+        )
+
+    def test_field_list_does_not_pair_with_a_city_contacts_list(self) -> None:
+        meetings = _meetings() + [
+            {
+                "name": "CHARLOTTE/ROCK HILL UNION MEETINGS",
+                "is_field_end_list": True,
+                "contacts": [],
+            },
+            {"name": "CONTACTS, Charlotte Area", "contacts": [{"name": "Bailey"}]},
+        ]
+        self.assertEqual(
+            matching_contacts_meetings("CHARLOTTE/ROCK HILL UNION MEETINGS", meetings),
+            [],
+        )
+
 
 class ContactsMeetingPdfTests(unittest.TestCase):
     def setUp(self) -> None:

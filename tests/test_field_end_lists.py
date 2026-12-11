@@ -479,6 +479,70 @@ class FieldEndListPdfTests(unittest.TestCase):
         self.assertNotIn("Cam Cole", asheville_pages[0])
         self.assertTrue(any(text.startswith("CONTACTS, Asheville Area") for text in pages))
 
+    def test_union_meetings_field_list_does_not_reuse_charlotte_meeting(self) -> None:
+        meetings = [
+            {
+                "name": "CHARLOTTE",
+                "contacts": [{"name": "PRICE, Ed", "phones": [], "addresses": []}],
+            },
+            {
+                "name": "CONTACTS, Charlotte Area",
+                "contacts": [{"name": "BAILEY, Laura & Stephen", "phones": [], "addresses": []}],
+            },
+            {
+                "name": "CHARLOTTE/ROCK HILL UNION MEETINGS",
+                "is_field_end_list": True,
+                "field_end_list_order": 1,
+                "contacts": [],
+            },
+        ]
+        self.assertEqual(matching_contacts_meetings("CHARLOTTE/ROCK HILL UNION MEETINGS", meetings), [])
+        self.assertEqual(
+            [item["name"] for item in matching_contacts_meetings("CHARLOTTE", meetings)],
+            ["CONTACTS, Charlotte Area"],
+        )
+        pdf = build_address_book_pdf(
+            fields=[{"name": "NC Western Field/Charlotte", "meetings": meetings}],
+            meeting_preview_sections=[
+                {
+                    "field": "NC Western Field/Charlotte",
+                    "meeting": "CHARLOTTE",
+                    "rows": [
+                        {
+                            "kind": "cells",
+                            "cells": [{"html": "7:30 Bible Study at E Price", "col_start": 1, "col_span": 28}],
+                        }
+                    ],
+                },
+                {
+                    "field": "NC Western Field/Charlotte",
+                    "meeting": "CHARLOTTE/ROCK HILL UNION MEETINGS",
+                    "rows": [
+                        {
+                            "kind": "cells",
+                            "is_table_start_row": True,
+                            "is_table_end_row": True,
+                            "cells": [{"html": "Rock Hill Union Table", "col_start": 1, "col_span": 28}],
+                        }
+                    ],
+                },
+            ],
+            settings={"meeting_page_mode": "one_meeting", "include_bible_study_union_info": 1},
+            layout={"trim_width_in": 8.5, "trim_height_in": 11, "base_font_size_pt": 10},
+            print_order_mode="default",
+            print_order_json="",
+        )
+        pages = [page.get_text().strip() for page in fitz.open(stream=pdf, filetype="pdf")]
+        charlotte = next(text for text in pages if text.startswith("CHARLOTTE\n"))
+        union = next(text for text in pages if text.startswith("CHARLOTTE/ROCK HILL UNION MEETINGS"))
+        self.assertIn("7:30 Bible Study at E Price", charlotte)
+        self.assertIn("BAILEY, Laura & Stephen", charlotte)
+        self.assertNotIn("Rock Hill Union Table", charlotte)
+        self.assertIn("Rock Hill Union Table", union)
+        self.assertNotIn("7:30 Bible Study at E Price", union)
+        self.assertNotIn("BAILEY, Laura & Stephen", union)
+        self.assertNotIn("CONTACTS, Charlotte Area", union)
+
 
 if __name__ == "__main__":
     unittest.main()

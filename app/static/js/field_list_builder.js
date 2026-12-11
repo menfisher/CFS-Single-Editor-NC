@@ -1093,6 +1093,17 @@ window.addEventListener("DOMContentLoaded", () => {
     `;
   };
 
+  const plainFieldListLabel = (value) => String(value || "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&#39;/gi, "'")
+    .replace(/&quot;/gi, "\"")
+    .replace(/\s+/g, " ")
+    .trim();
+
   const splitFieldListTypePrefix = (text) => {
     const value = String(text || "");
     if (!value.trim()) return { label: "", remainder: "" };
@@ -1109,7 +1120,7 @@ window.addEventListener("DOMContentLoaded", () => {
   const splitFieldListAddressParts = (address) => {
     const entry = (address && typeof address === "object") ? address : { text: address };
     const parsedPrefix = splitFieldListTypePrefix(String(entry.text || address || "").trim());
-    let addressLabel = String(entry.address_type || "").trim();
+    let addressLabel = plainFieldListLabel(entry.address_type);
     if (!addressLabel) addressLabel = parsedPrefix.label;
     if (addressLabel.toLowerCase() === "home") addressLabel = "";
     let street1 = String(entry.street_address || "").trim();

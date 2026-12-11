@@ -3,6 +3,7 @@ import io
 from datetime import datetime
 
 from app.database import fetch_all
+from app.services.address_format import address_label_plain
 from app.services.contact_service import get_contact_detail
 
 
@@ -123,7 +124,7 @@ def build_contacts_csv_bytes() -> tuple[str, bytes]:
                         " | ".join(
                             part
                             for part in [
-                                str(item.get("address_type") or "").strip(),
+                                address_label_plain(item.get("address_type")),
                                 str(item.get("formatted_address") or "").strip(),
                                 str(item.get("coordinates") or "").strip(),
                             ]
@@ -215,7 +216,7 @@ def build_google_contacts_csv_bytes() -> tuple[str, bytes]:
             row[f"E-mail {index} - Type"] = str(item.get("email_type") or "")
             row[f"E-mail {index} - Value"] = str(item.get("email_value") or "")
         for index, item in enumerate((contact.get("addresses") or [])[:3], start=1):
-            row[f"Address {index} - Type"] = str(item.get("address_type") or "")
+            row[f"Address {index} - Type"] = address_label_plain(item.get("address_type"))
             row[f"Address {index} - Formatted"] = str(item.get("formatted_address") or "")
         for index, item in enumerate((contact.get("relationships") or [])[:2], start=1):
             row[f"Relation {index} - Type"] = str(item.get("relation_type") or "")
@@ -288,7 +289,7 @@ def build_contacts_vcard_bytes() -> tuple[str, bytes]:
             formatted_address = str(item.get("formatted_address") or "").strip()
             if not formatted_address:
                 continue
-            address_type = str(item.get("address_type") or "").strip().upper() or "HOME"
+            address_type = address_label_plain(item.get("address_type")).upper() or "HOME"
             address_lines = [segment.strip() for segment in formatted_address.replace("\r", "\n").split("\n") if segment.strip()]
             street = "\\n".join(address_lines)
             lines.append(_vcard_line(f"ADR;TYPE={address_type}", f";;{street};;;;"))

@@ -10,9 +10,20 @@ from typing import Any
 
 from markupsafe import Markup
 
-from app.services.address_format import address_display_lines, enrich_address_parts, split_address_type_prefix
+from app.services.address_format import (
+    address_display_lines,
+    address_label_plain,
+    address_label_stored,
+    enrich_address_parts,
+    split_address_type_prefix,
+)
 from app.database import _ensure_field_list_tables, fetch_all, get_connection
 from app.services.preset_service import FONT_FAMILY_OPTIONS
+from app.services.field_map_url_service import (
+    drop_field_map_url_key,
+    normalize_field_map_urls_json,
+    rename_field_map_url_key,
+)
 from app.services.print_order_service import order_field_names, order_meeting_names
 
 
@@ -68,6 +79,7 @@ ADDRESS_BOOK_SETTING_KEYS = (
     "manual_palette_items",
     "print_order_mode",
     "print_order_json",
+    "field_map_urls_json",
     "meeting_line_height_json",
     "meeting_font_size_json",
     "meeting_page_mode",
@@ -168,6 +180,7 @@ def _default_address_book_settings() -> dict[str, Any]:
         "manual_palette_items": 0,
         "print_order_mode": "alphabetical",
         "print_order_json": "",
+        "field_map_urls_json": "",
         "meeting_line_height_json": "",
         "meeting_font_size_json": "",
         "meeting_page_mode": "one_meeting",
@@ -263,6 +276,26 @@ def remap_meeting_line_height_assignments(kind: str, old_value: str, new_value: 
     if not changed:
         return settings
     return save_address_book_settings({"meeting_line_height_json": serialize_meeting_line_height_map(remapped)})
+
+
+def remap_field_map_url_assignment(kind: str, old_value: str, new_value: str) -> dict[str, Any]:
+    if str(kind or "").strip().lower() != "field":
+        return get_address_book_settings()
+    settings = get_address_book_settings()
+    updated = rename_field_map_url_key(settings.get("field_map_urls_json"), old_value, new_value)
+    if updated == (settings.get("field_map_urls_json") or ""):
+        return settings
+    return save_address_book_settings({"field_map_urls_json": updated})
+
+
+def drop_field_map_url_assignment(kind: str, field_name: str) -> dict[str, Any]:
+    if str(kind or "").strip().lower() != "field":
+        return get_address_book_settings()
+    settings = get_address_book_settings()
+    updated = drop_field_map_url_key(settings.get("field_map_urls_json"), field_name)
+    if updated == (settings.get("field_map_urls_json") or ""):
+        return settings
+    return save_address_book_settings({"field_map_urls_json": updated})
 
 
 def _coerce_meeting_font_size(value: object) -> float:
@@ -375,6 +408,9 @@ def _normalize_address_book_settings_values(values: dict[str, Any] | None, fallb
         "manual_palette_items": _setting_flag(source, fallback_values, "manual_palette_items"),
         "print_order_mode": _clean(_setting_value(source, fallback_values, "print_order_mode")).lower(),
         "print_order_json": _clean(_setting_value(source, fallback_values, "print_order_json")),
+        "field_map_urls_json": normalize_field_map_urls_json(
+            _setting_value(source, fallback_values, "field_map_urls_json")
+        ),
         "meeting_line_height_json": _normalize_meeting_line_height_json(
             _setting_value(source, fallback_values, "meeting_line_height_json")
         ),
@@ -511,6 +547,13 @@ def ensure_address_book_settings() -> None:
                 """
                 ALTER TABLE address_book_settings
                 ADD COLUMN print_order_json TEXT NOT NULL DEFAULT ''
+                """
+            )
+        if "field_map_urls_json" not in settings_columns:
+            conn.execute(
+                """
+                ALTER TABLE address_book_settings
+                ADD COLUMN field_map_urls_json TEXT NOT NULL DEFAULT ''
                 """
             )
         if "meeting_line_height_json" not in settings_columns:
@@ -1380,7 +1423,7 @@ def _field_list_display_address(address: dict[str, Any], include_home_label: boo
         formatted = _clean(enriched.get("formatted_address"))
     if not formatted:
         return ""
-    address_type = _clean(address.get("address_type")) if isinstance(address, dict) else ""
+    address_type = address_label_plain(address.get("address_type")) if isinstance(address, dict) else ""
     if address_type and (include_home_label or address_type.lower() not in {"home"}):
         return f"{address_type}: {formatted}"
     return formatted
@@ -1415,7 +1458,7 @@ def _field_list_address_display_lines(
             raw_text = item.get("text")
             if raw_text is None:
                 raw_text = _field_list_display_address(item)
-            address_type = _clean(item.get("address_type"))
+            address_type = address_label_plain(item.get("address_type"))
             formatted_only = ""
             if not (item.get("street_address") or item.get("extended_address") or item.get("city")):
                 parsed_label, formatted_only = split_address_type_prefix(str(raw_text or ""))
@@ -2287,7 +2330,8 @@ def _field_list_contact_payload(contact: dict[str, Any]) -> dict[str, Any]:
             address_entries.append(
                 {
                     "text": address,
-                    "address_type": _clean(item.get("address_type")),
+                    "address_type": address_label_plain(item.get("address_type")),
+                    "address_type_html": address_label_stored(item.get("address_type")),
                     "street_address": enriched["street_address"],
                     "extended_address": enriched["extended_address"],
                     "city": enriched["city"],
@@ -3052,6 +3096,7 @@ def save_address_book_settings(values: dict[str, Any]) -> dict[str, Any]:
               manual_palette_items = ?,
               print_order_mode = ?,
               print_order_json = ?,
+              field_map_urls_json = ?,
               meeting_line_height_json = ?,
               meeting_font_size_json = ?,
               meeting_page_mode = ?,
@@ -3102,6 +3147,7 @@ def save_address_book_settings(values: dict[str, Any]) -> dict[str, Any]:
                 normalized["manual_palette_items"],
                 normalized["print_order_mode"],
                 normalized["print_order_json"],
+                normalized["field_map_urls_json"],
                 normalized["meeting_line_height_json"],
                 normalized["meeting_font_size_json"],
                 normalized["meeting_page_mode"],
@@ -3922,6 +3968,8 @@ def _field_list_print_contacts_columns_html(
 
 
 def _meeting_preview_rows_for_print(field_name: str, meeting_name: str, preview_payload: dict[str, Any]) -> list[dict[str, Any]]:
+    from app.services.address_book_pdf_service import _preview_section_match_score
+
     selected_field_key = _norm_lookup(field_name)
     selected_meeting_key = _norm_lookup(meeting_name)
     best_score = -1
@@ -3929,21 +3977,7 @@ def _meeting_preview_rows_for_print(field_name: str, meeting_name: str, preview_
     for section in preview_payload.get("sections") or []:
         meeting_key = _norm_lookup(section.get("meeting") or section.get("meeting_key"))
         field_key = _norm_lookup(section.get("field") or section.get("field_key"))
-        if not selected_meeting_key or not meeting_key:
-            continue
-        meeting_matches = (
-            meeting_key == selected_meeting_key
-            or meeting_key.startswith(selected_meeting_key)
-            or selected_meeting_key.startswith(meeting_key)
-        )
-        if not meeting_matches:
-            continue
-        field_matches = (
-            field_key == selected_field_key
-            or (selected_field_key and selected_field_key in field_key)
-            or (field_key and field_key in selected_field_key)
-        )
-        score = 2 if field_matches else 1
+        score = _preview_section_match_score(selected_field_key, selected_meeting_key, field_key, meeting_key)
         if score > best_score:
             best_score = score
             best_rows = list(section.get("rows") or [])

@@ -788,6 +788,53 @@ body.mobile-nav-shell .mobile-bottom-nav-footer .mobile-bottom-nav {
   margin-bottom: 6px;
 }
 
+.mobile-address-type strong {
+  font-weight: 800;
+}
+
+.mobile-address-type em {
+  font-style: italic;
+}
+
+.mobile-address-type u {
+  text-decoration: underline;
+}
+
+.mobile-edit-address-label-hint {
+  margin: -4px 0 10px;
+  color: #5a6470;
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.mobile-edit-rich-label {
+  min-height: 44px;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.mobile-edit-rich-label:focus {
+  outline: 2px solid #1c5fd4;
+  outline-offset: 1px;
+}
+
+.mobile-edit-rich-label:empty::before {
+  content: attr(data-placeholder);
+  color: #8b95a1;
+}
+
+.mobile-edit-rich-label strong {
+  font-weight: 800;
+}
+
+.mobile-edit-rich-label em {
+  font-style: italic;
+}
+
+.mobile-edit-rich-label u {
+  text-decoration: underline;
+}
+
 .mobile-address-lines {
   line-height: 1.4;
 }

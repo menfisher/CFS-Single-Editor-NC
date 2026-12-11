@@ -1,7 +1,12 @@
 import unittest
 from unittest import mock
 
-from app.services.address_format import address_display_lines, build_formatted_address, enrich_address_parts
+from app.services.address_format import (
+    ADDRESS_BOOK_LABEL_SEPARATOR,
+    address_display_lines,
+    build_formatted_address,
+    enrich_address_parts,
+)
 
 
 class AddressDisplayLinesTests(unittest.TestCase):
@@ -140,7 +145,7 @@ class WorkAddressPrintWidthTests(unittest.TestCase):
 
         font_size = 7.0
         name_column = self._name_column_width(font_size)
-        one_line = "Work: 2650 Corporate Park Dr, Opelika, AL 36801"
+        one_line = f"Work{ADDRESS_BOOK_LABEL_SEPARATOR}2650 Corporate Park Dr, Opelika, AL 36801"
         self.assertLessEqual(_text_width(one_line, font_size, "Arial"), name_column)
         lines = address_display_lines(
             street_address="2650 Corporate Park Dr",
@@ -148,6 +153,7 @@ class WorkAddressPrintWidthTests(unittest.TestCase):
             region="AL",
             postal_code="36801",
             label="Work",
+            separator=ADDRESS_BOOK_LABEL_SEPARATOR,
             max_width=name_column,
             text_width=lambda value, size=font_size: _text_width(value, size, "Arial"),
         )

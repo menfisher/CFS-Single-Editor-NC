@@ -1,4 +1,46 @@
 const ADDRESS_BOOK_PDF_SEPARATOR_PAGE_VALUE = "__separator_page__";
+const ADDRESS_BOOK_PDF_LABEL_SEPARATOR = " - ";
+
+function plainAddressBookLabel(value) {
+  return String(value || "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&#39;/gi, "'")
+    .replace(/&quot;/gi, "\"")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function addressBookPdfLabelRuns(html) {
+  const source = String(html || "");
+  if (!source || !/[<>]/.test(source)) return [];
+  const template = document.createElement("template");
+  template.innerHTML = source;
+  const runs = [];
+  const walk = (node, style) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node.textContent || "";
+      if (text) runs.push({ text, bold: style.bold, italic: style.italic, underline: style.underline });
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = node.tagName.toLowerCase();
+    const next = {
+      bold: style.bold || tag === "strong" || tag === "b",
+      italic: style.italic || tag === "em" || tag === "i",
+      underline: style.underline || tag === "u",
+    };
+    Array.from(node.childNodes).forEach((child) => walk(child, next));
+  };
+  Array.from(template.content.childNodes).forEach((node) => {
+    walk(node, { bold: false, italic: false, underline: false });
+  });
+  if (!runs.some((run) => run.bold || run.italic || run.underline)) return [];
+  return runs;
+}
 
 function addressBookPdfNumber(form, name, fallback) {
   const value = parseFloat(form.querySelector(`[name="${name}"]`)?.value || "");
@@ -962,10 +1004,10 @@ function addressBookPdfIsUnitOrAptPart(part) {
   return /^(?:#\S+|(?:apt|apartment|suite|ste|unit)\b.*)$/i.test(String(part || "").trim());
 }
 
-function addressBookPdfWrapAddressWords(text, maxWidthPx, fontSizePx = 10, fontFamily = "Arial") {
+function addressBookPdfWrapAddressWords(text, maxWidthPx, fontSizePx = 10, fontFamily = "Arial", fitsLine = null) {
   const value = String(text || "").trim();
   if (!value) return [];
-  const fits = (line) => measureAddressBookPdfTextWidth(line, fontSizePx, fontFamily) <= maxWidthPx;
+  const fits = fitsLine || ((line) => measureAddressBookPdfTextWidth(line, fontSizePx, fontFamily) <= maxWidthPx);
   if (fits(value)) return [value];
   const words = value.split(/\s+/).filter(Boolean);
   if (words.length <= 1) return [value];
@@ -983,10 +1025,10 @@ function addressBookPdfWrapAddressWords(text, maxWidthPx, fontSizePx = 10, fontF
   return lines;
 }
 
-function addressBookPdfWrapAddressText(text, maxWidthPx, fontSizePx = 10, fontFamily = "Arial") {
+function addressBookPdfWrapAddressText(text, maxWidthPx, fontSizePx = 10, fontFamily = "Arial", fitsLine = null) {
   const value = String(text || "").trim();
   if (!value) return [];
-  const fits = (line) => measureAddressBookPdfTextWidth(line, fontSizePx, fontFamily) <= maxWidthPx;
+  const fits = fitsLine || ((line) => measureAddressBookPdfTextWidth(line, fontSizePx, fontFamily) <= maxWidthPx);
   if (fits(value)) return [value];
 
   const parts = value.split(",").map((part) => part.trim()).filter(Boolean);
@@ -1006,7 +1048,7 @@ function addressBookPdfWrapAddressText(text, maxWidthPx, fontSizePx = 10, fontFa
     return lines.flatMap((line) => (
       fits(line)
         ? [line]
-        : addressBookPdfWrapAddressWords(line.replace(/,$/, "").trim(), maxWidthPx, fontSizePx, fontFamily)
+        : addressBookPdfWrapAddressWords(line.replace(/,$/, "").trim(), maxWidthPx, fontSizePx, fontFamily, fits)
     ));
   }
 
@@ -1018,10 +1060,10 @@ function addressBookPdfAddressDisplayLines(address, maxWidthPx = null, fontSizeP
   const rawText = String(entry.text || address || "").trim();
   const parsedPrefix = splitAddressBookPdfTypePrefix(rawText);
   const text = parsedPrefix.remainder;
-  let addressLabel = String(entry.address_type || "").trim();
+  let addressLabel = plainAddressBookLabel(entry.address_type);
   if (!addressLabel) addressLabel = parsedPrefix.label;
   if (addressLabel.toLowerCase() === "home") addressLabel = "";
-  const prefix = addressLabel ? `${addressLabel}: ` : "";
+  const prefix = addressLabel ? `${addressLabel}${ADDRESS_BOOK_PDF_LABEL_SEPARATOR}` : "";
   if (!text && !entry.street_address && !entry.extended_address) return [];
 
   let street1 = String(entry.street_address || "").trim();
@@ -1055,22 +1097,37 @@ function addressBookPdfAddressDisplayLines(address, maxWidthPx = null, fontSizeP
     if (String(line).toLowerCase().startsWith(prefix.toLowerCase())) return line;
     return `${prefix}${line}`;
   };
+  const labelRuns = addressBookPdfLabelRuns(entry.address_type_html);
+  const measureLine = (line) => {
+    const value = String(line || "");
+    if (!prefix || !labelRuns.length || !value.startsWith(prefix)) {
+      return measureAddressBookPdfTextWidth(value, fontSizePx, fontFamily);
+    }
+    const labelWidth = labelRuns.reduce((sum, run) => (
+      sum + measureAddressBookPdfTextWidth(run.text, fontSizePx, fontFamily, Boolean(run.bold))
+    ), 0);
+    return labelWidth + measureAddressBookPdfTextWidth(value.slice(addressLabel.length), fontSizePx, fontFamily);
+  };
   const fits = (line) => (
     maxWidthPx == null || !(maxWidthPx > 0)
-    || measureAddressBookPdfTextWidth(line, fontSizePx, fontFamily) <= maxWidthPx
+    || measureLine(line) <= maxWidthPx
   );
   const fitsFirst = (line) => fits(withPrefix(line));
   const applyPrefix = (lines) => (prefix && lines.length ? [withPrefix(lines[0]), ...lines.slice(1)] : lines);
 
   const street2Parts = street2.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const streetParts = [street1, ...street2Parts].filter(Boolean);
+  const firstLineFits = prefix ? (line) => fits(withPrefix(line)) : null;
   const wrap = (value, firstLine = false) => {
     if (maxWidthPx == null || !(maxWidthPx > 0)) return [value];
-    if (firstLine && prefix) {
-      const prefixed = withPrefix(value);
-      if (fits(prefixed)) return [value];
-    }
-    return addressBookPdfWrapAddressText(value, maxWidthPx, fontSizePx, fontFamily);
+    if (firstLine && prefix && fits(withPrefix(value))) return [value];
+    return addressBookPdfWrapAddressText(
+      value,
+      maxWidthPx,
+      fontSizePx,
+      fontFamily,
+      firstLine ? firstLineFits : null,
+    );
   };
   const withCity = (lines) => {
     if (!city) return lines;
@@ -1100,7 +1157,13 @@ function addressBookPdfAddressDisplayLines(address, maxWidthPx = null, fontSizeP
   if (fitsFirst(street)) {
     return [withPrefix(street), city];
   }
-  return applyPrefix(withCity(addressBookPdfWrapAddressText(street, maxWidthPx, fontSizePx, fontFamily)));
+  return applyPrefix(withCity(addressBookPdfWrapAddressText(
+    street,
+    maxWidthPx,
+    fontSizePx,
+    fontFamily,
+    firstLineFits,
+  )));
 }
 
 function addressBookPdfAddressEntry(address) {
@@ -1108,7 +1171,8 @@ function addressBookPdfAddressEntry(address) {
     const coordinates = String(address.coordinates || "").trim();
     return {
       text: String(address.text || "").trim(),
-      address_type: String(address.address_type || "").trim(),
+      address_type: plainAddressBookLabel(address.address_type),
+      address_type_html: String(address.address_type_html || "").trim(),
       street_address: String(address.street_address || "").trim(),
       extended_address: String(address.extended_address || "").trim(),
       city: String(address.city || "").trim(),
@@ -1121,6 +1185,7 @@ function addressBookPdfAddressEntry(address) {
   return {
     text: String(address || "").trim(),
     address_type: "",
+    address_type_html: "",
     street_address: "",
     extended_address: "",
     city: "",
@@ -1167,6 +1232,66 @@ function persistAddressBookPdfPrintOrder() {
   body.set("print_order_json", input.value || '{"fields":[]}');
   body.set("print_order_mode", "custom");
   return fetch("/address-book/pdf/print-order", {
+    method: "POST",
+    body,
+    credentials: "same-origin",
+  }).catch(() => {});
+}
+
+function addressBookPdfViewerMapUrl(raw) {
+  const value = String(raw || "").trim();
+  if (!value) return "";
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    if (/(^|\.)google\.com$/i.test(url.hostname) && url.pathname.includes("/maps/d/")) {
+      url.pathname = url.pathname.replace(/\/edit\/?$/, "/viewer");
+    }
+    return url.toString();
+  } catch {
+    return "";
+  }
+}
+
+function getAddressBookPdfFieldMapUrls() {
+  const input = document.querySelector("[data-address-book-pdf-field-map-urls-json]");
+  try {
+    const payload = JSON.parse(input?.value || "{}");
+    return payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
+  } catch {
+    return {};
+  }
+}
+
+function lookupAddressBookPdfFieldMapUrl(fieldName, mapping = getAddressBookPdfFieldMapUrls()) {
+  const wanted = String(fieldName || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  if (!wanted) return "";
+  const exact = mapping[fieldName];
+  if (exact) return addressBookPdfViewerMapUrl(exact);
+  const match = Object.entries(mapping).find(([name]) => (
+    String(name || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() === wanted
+  ));
+  return addressBookPdfViewerMapUrl(match ? match[1] : "");
+}
+
+function setAddressBookPdfFieldMapUrls(payload) {
+  const input = document.querySelector("[data-address-book-pdf-field-map-urls-json]");
+  if (!input) return;
+  const cleaned = {};
+  Object.entries(payload || {}).forEach(([name, url]) => {
+    const fieldName = String(name || "").trim();
+    const viewerUrl = addressBookPdfViewerMapUrl(url);
+    if (fieldName && viewerUrl) cleaned[fieldName] = viewerUrl;
+  });
+  input.value = JSON.stringify(cleaned);
+}
+
+function persistAddressBookPdfFieldMapUrls() {
+  const input = document.querySelector("[data-address-book-pdf-field-map-urls-json]");
+  if (!input) return Promise.resolve();
+  const body = new FormData();
+  body.set("field_map_urls_json", input.value || "{}");
+  return fetch("/address-book/pdf/field-maps", {
     method: "POST",
     body,
     credentials: "same-origin",
@@ -1377,6 +1502,21 @@ function addressBookPdfMeetingHeading(meetingName, homeLastName = "") {
   return homeName ? `${base} (${homeName})` : base;
 }
 
+function addressBookPdfPreviewSectionMatchScore(selectedFieldKey, selectedMeetingKey, fieldKey, meetingKey) {
+  if (!selectedMeetingKey || !meetingKey) return -1;
+  let meetingScore = -1;
+  if (meetingKey === selectedMeetingKey) meetingScore = 400;
+  else if (meetingKey.startsWith(`${selectedMeetingKey} `) || selectedMeetingKey.startsWith(`${meetingKey} `)) meetingScore = 200;
+  else if (meetingKey.startsWith(selectedMeetingKey) || selectedMeetingKey.startsWith(meetingKey)) meetingScore = 100;
+  if (meetingScore < 0) return -1;
+  let fieldScore = 0;
+  if (fieldKey === selectedFieldKey) fieldScore = 20;
+  else if (fieldKey && selectedFieldKey && (fieldKey.startsWith(selectedFieldKey) || selectedFieldKey.startsWith(fieldKey))) {
+    fieldScore = 10;
+  }
+  return meetingScore + fieldScore + Math.min(meetingKey.length, 99);
+}
+
 function findAddressBookPdfMeetingPreviewRows(meetingName, fieldName) {
   const selectedMeetingKey = normalizeAddressBookPdfKey(meetingName);
   const selectedFieldKey = normalizeAddressBookPdfKey(fieldName);
@@ -1385,16 +1525,14 @@ function findAddressBookPdfMeetingPreviewRows(meetingName, fieldName) {
     .map((section) => {
       const meetingKey = normalizeAddressBookPdfKey(section.meeting || section.meeting_key);
       const fieldKey = normalizeAddressBookPdfKey(section.field || section.field_key);
-      const meetingMatches =
-        meetingKey === selectedMeetingKey ||
-        meetingKey.startsWith(selectedMeetingKey) ||
-        selectedMeetingKey.startsWith(meetingKey);
-      if (!meetingMatches) return null;
-      const fieldMatches =
-        fieldKey === selectedFieldKey ||
-        (selectedFieldKey && fieldKey.includes(selectedFieldKey)) ||
-        (fieldKey && selectedFieldKey.includes(fieldKey));
-      return { score: fieldMatches ? 2 : 1, rows: section.rows || [] };
+      const score = addressBookPdfPreviewSectionMatchScore(
+        selectedFieldKey,
+        selectedMeetingKey,
+        fieldKey,
+        meetingKey,
+      );
+      if (score < 0) return null;
+      return { score, rows: section.rows || [] };
     })
     .filter(Boolean)
     .sort((left, right) => right.score - left.score);
@@ -1721,8 +1859,20 @@ function renderAddressBookPdfPhoneSpacerHtml() {
   `;
 }
 
+function addressBookPdfStyledLabelLineHtml(line, labelPlain, labelHtml) {
+  const plain = String(labelPlain || "").trim();
+  const prefix = plain ? `${plain}${ADDRESS_BOOK_PDF_LABEL_SEPARATOR}` : "";
+  const source = String(line || "");
+  if (!prefix || !source.startsWith(prefix)) return escapeAddressBookPdfHtml(source);
+  const formatted = String(labelHtml || "").trim();
+  const labelMarkup = formatted && formatted !== plain
+    ? sanitizeAddressBookPdfNoteHtml(formatted)
+    : escapeAddressBookPdfHtml(plain);
+  return `${labelMarkup}${escapeAddressBookPdfHtml(source.slice(plain.length))}`;
+}
+
 function renderAddressBookPdfAddressLineHtml(address) {
-  const lineHtml = escapeAddressBookPdfHtml(address.line);
+  const lineHtml = addressBookPdfStyledLabelLineHtml(address.line, address.labelPlain, address.labelHtml);
   const mapUrl = addressBookPdfMapUrl(address.coordinates, address.addressText || address.line);
   return `
     <div class="address-book-pdf-address-line ${address.hasCoordinates ? "has-gps" : "no-gps"}">
@@ -1744,8 +1894,10 @@ function renderAddressBookPdfContactPreviewRows(contact) {
     .map(addressBookPdfAddressEntry)
     .filter((address) => address.text || address.street_address || address.extended_address)
     .flatMap((address) => (
-      addressBookPdfAddressDisplayLines(address, addressMaxWidthPx, fontSizePx, fontFamily).map((line) => ({
+      addressBookPdfAddressDisplayLines(address, addressMaxWidthPx, fontSizePx, fontFamily).map((line, index) => ({
         line,
+        labelPlain: index === 0 ? address.address_type : "",
+        labelHtml: index === 0 ? address.address_type_html : "",
         coordinates: address.coordinates,
         hasCoordinates: address.hasCoordinates,
         addressText: address.text,
@@ -2336,6 +2488,59 @@ function installAddressBookPdfPrintOrderModal(form) {
     input.addEventListener("change", syncOpenButtonVisibility);
   });
   syncOpenButtonVisibility();
+}
+
+function installAddressBookPdfFieldMapsModal(form) {
+  const modal = document.querySelector("[data-address-book-pdf-field-maps-modal]");
+  const openButton = document.querySelector("[data-address-book-pdf-field-maps-open]");
+  const applyButton = document.querySelector("[data-address-book-pdf-field-maps-apply]");
+  const cancelButtons = Array.from(document.querySelectorAll("[data-address-book-pdf-field-maps-cancel]"));
+  const list = document.querySelector("[data-address-book-pdf-field-maps-list]");
+  if (!modal || !openButton || !applyButton || !list) return;
+
+  const collect = () => {
+    const mapping = {};
+    list.querySelectorAll("[data-field-map-name]").forEach((input) => {
+      const name = String(input.dataset.fieldMapName || "").trim();
+      const url = addressBookPdfViewerMapUrl(input.value);
+      if (name && url) mapping[name] = url;
+    });
+    setAddressBookPdfFieldMapUrls(mapping);
+    return persistAddressBookPdfFieldMapUrls();
+  };
+
+  const render = () => {
+    const mapping = getAddressBookPdfFieldMapUrls();
+    const fields = getAddressBookPdfOrderedFields();
+    if (!fields.length) {
+      list.innerHTML = '<p class="app-modal-copy">No fields are in the printed book yet.</p>';
+      return;
+    }
+    list.innerHTML = fields.map((field) => {
+      const name = String(field.name || "").trim();
+      const url = lookupAddressBookPdfFieldMapUrl(name, mapping);
+      return `
+        <label class="address-book-pdf-field-map-row">
+          <span title="${escapeAddressBookPdfHtml(name)}">${escapeAddressBookPdfHtml(name || "Field")}</span>
+          <input type="url" inputmode="url" spellcheck="false" placeholder="https://www.google.com/maps/d/u/0/viewer?mid=..." data-field-map-name="${escapeAddressBookPdfHtml(name)}" value="${escapeAddressBookPdfHtml(url)}">
+        </label>
+      `;
+    }).join("");
+  };
+
+  openButton.addEventListener("click", () => {
+    render();
+    modal.showModal();
+  });
+  applyButton.addEventListener("click", async () => {
+    await collect();
+    modal.close();
+  });
+  cancelButtons.forEach((button) => button.addEventListener("click", () => modal.close()));
+  modal.addEventListener("cancel", () => modal.close());
+  form.addEventListener("submit", () => {
+    if (modal.open) collect();
+  });
 }
 
 function installAddressBookPdfPrintFieldsModal(form) {
@@ -3927,6 +4132,7 @@ window.addEventListener("DOMContentLoaded", () => {
   enhanceAddressBookPdfNumberInputs(form);
   installAddressBookPdfMapProviderControls(form);
   installAddressBookPdfPrintOrderModal(form);
+  installAddressBookPdfFieldMapsModal(form);
   installAddressBookPdfPrintFieldsModal(form);
   installAddressBookPdfCoverModal(form);
   installAddressBookPdfInsertFileModal(form);

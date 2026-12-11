@@ -11,7 +11,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from app.database import fetch_all, fetch_one, get_connection
-from app.services.address_format import enrich_address_parts
+from app.services.address_format import address_label_plain, address_label_stored, enrich_address_parts
 from app.services.google_group_names import (
     RETIRED_CATCHALL_GROUP_NAME,
     strip_google_shared_suffix,
@@ -442,6 +442,9 @@ def delete_contact_assignment_option(kind: str, value: str) -> str:
             (normalized_kind, normalized_value),
         )
         conn.commit()
+    from app.services.field_list_service import drop_field_map_url_assignment
+
+    drop_field_map_url_assignment(normalized_kind, normalized_value)
     return normalized_value
 
 
@@ -591,12 +594,14 @@ def rename_contact_assignment_option(kind: str, old_value: str, new_value: str) 
         mark_meetingdata_for_drive_export()
 
     from app.services.field_list_service import (
+        remap_field_map_url_assignment,
         remap_meeting_font_size_assignments,
         remap_meeting_line_height_assignments,
     )
 
     remap_meeting_line_height_assignments(normalized_kind, normalized_old_value, normalized_new_value)
     remap_meeting_font_size_assignments(normalized_kind, normalized_old_value, normalized_new_value)
+    remap_field_map_url_assignment(normalized_kind, normalized_old_value, normalized_new_value)
 
     return {
         "old_value": normalized_old_value,
@@ -968,8 +973,8 @@ def list_contacts(
             ]
             contact["address_summary"] = "\n".join(
                 (
-                    f"{item['address_type']}: {item['formatted_address']}"
-                    if str(item.get("address_type") or "").strip()
+                    f"{address_label_plain(item.get('address_type'))}: {item['formatted_address']}"
+                    if address_label_plain(item.get("address_type"))
                     else str(item.get("formatted_address") or "").strip()
                 )
                 for item in contact_address_rows
@@ -1527,6 +1532,7 @@ def _normalize_address_rows(payload: dict) -> list[tuple[str, ...]]:
         coordinates,
         formatted_address,
     ) in raw_rows:
+        address_type = address_label_stored(address_type)
         enriched = enrich_address_parts(
             street_address=street_address,
             extended_address=extended_address,
@@ -1682,10 +1688,14 @@ def _collect_contact_edit_entries(
         ("phone_code", "Phone letter"),
     ])
 
-    existing_addresses = [dict(item) for item in existing_contact.get("addresses", [])]
+    existing_addresses = []
+    for item in existing_contact.get("addresses", []):
+        row = dict(item)
+        row["address_type"] = address_label_plain(row.get("address_type"))
+        existing_addresses.append(row)
     next_addresses = [
         {
-            "address_type": address_type,
+            "address_type": address_label_plain(address_type),
             "street_address": street_address,
             "extended_address": extended_address,
             "city": city,

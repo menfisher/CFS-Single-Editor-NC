@@ -265,6 +265,7 @@ def _address_book_pdf_settings_from_form(form) -> dict:
         "address_align": form.get("address_align"),
         "print_order_mode": form.get("print_order_mode"),
         "print_order_json": form.get("print_order_json"),
+        "field_map_urls_json": form.get("field_map_urls_json"),
         "meeting_line_height_json": form.get("meeting_line_height_json"),
         "meeting_font_size_json": form.get("meeting_font_size_json"),
         "meeting_page_mode": form.get("meeting_page_mode"),
@@ -396,6 +397,7 @@ def _address_book_pdf_contact_preview(contact: dict) -> dict:
             entry = {
                 "text": "\n".join(line.strip() for line in str(address_text or "").splitlines() if line.strip()),
                 "address_type": str(address.get("address_type") or "").strip(),
+                "address_type_html": str(address.get("address_type_html") or address.get("address_type") or "").strip(),
                 "street_address": str(address.get("street_address") or "").strip(),
                 "extended_address": str(address.get("extended_address") or "").strip(),
                 "city": str(address.get("city") or "").strip(),
@@ -408,6 +410,7 @@ def _address_book_pdf_contact_preview(contact: dict) -> dict:
             entry = {
                 "text": "\n".join(line.strip() for line in str(address or "").splitlines() if line.strip()),
                 "address_type": "",
+                "address_type_html": "",
                 "street_address": "",
                 "extended_address": "",
                 "city": "",
@@ -508,6 +511,17 @@ async def save_address_book_pdf_print_order(request: Request):
     settings["print_order_mode"] = str(form.get("print_order_mode") or settings.get("print_order_mode") or "custom")
     settings["print_order_json"] = str(form.get("print_order_json") or "")
     save_address_book_settings(settings)
+    mark_field_list_for_drive_export()
+    return JSONResponse({"ok": True})
+
+
+@router.post("/pdf/field-maps")
+async def save_address_book_pdf_field_maps(request: Request):
+    form = await request.form()
+    if not is_editing_allowed() and not is_non_editor_access_role():
+        return JSONResponse({"ok": False, "notice": get_edit_block_notice_key()}, status_code=403)
+
+    save_address_book_settings({"field_map_urls_json": str(form.get("field_map_urls_json") or "")})
     mark_field_list_for_drive_export()
     return JSONResponse({"ok": True})
 

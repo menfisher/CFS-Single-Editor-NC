@@ -21,7 +21,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote_plus, urlencode
 from urllib.request import Request, urlopen
 
-from app.services.address_format import enrich_address_parts
+from app.services.address_format import address_label_plain, address_label_stored, enrich_address_parts
 from app.config import (
     GOOGLE_OAUTH_CLIENT_ID,
     GOOGLE_OAUTH_CLIENT_SECRET,
@@ -9441,7 +9441,7 @@ def _google_url_coordinates(
 ) -> str:
     if not url_coordinate_candidates:
         return ""
-    normalized_address_type = _clean(address_type).lower()
+    normalized_address_type = address_label_plain(address_type).lower()
     if normalized_address_type:
         for item in url_coordinate_candidates:
             if _clean(item.get("label")).lower() == normalized_address_type:
@@ -9587,7 +9587,7 @@ def _parse_birthday(value: str | None) -> dict | None:
 
 
 def _normalize_google_type(value: str | None) -> str:
-    cleaned = _clean(value)
+    cleaned = address_label_plain(value)
     normalized = cleaned.lower().replace(" ", "_")
     predefined = {
         "home",
@@ -9954,7 +9954,7 @@ def _contact_person_payload(contact: dict) -> dict:
         coordinates = _clean(item.get("coordinates"))
         if not coordinates:
             continue
-        address_label = _clean(item.get("address_type")) or f"Address {index}"
+        address_label = address_label_plain(item.get("address_type")) or f"Address {index}"
         url_type = _normalize_google_type(address_label)
         for map_url in (
             _coordinate_map_url("http://maps.apple.com/", coordinates),
@@ -9986,7 +9986,7 @@ def _contact_person_payload(contact: dict) -> dict:
     for index, item in enumerate(contact.get("addresses", []), start=1):
         coordinates = _clean(item.get("coordinates"))
         if coordinates:
-            address_label = _clean(item.get("address_type")) or f"Address {index}"
+            address_label = address_label_plain(item.get("address_type")) or f"Address {index}"
             custom_fields.append(
                 {
                     "key": f"{address_label} - Coordinates",
@@ -10938,12 +10938,30 @@ def _google_address_structured_fields(address: dict) -> dict[str, str]:
     return enriched
 
 
+def _prefer_local_address_label(incoming: object, local_addresses: list | None, used: set[int]) -> str:
+    """Keep bold, italic, and underline when Google sends the same plain label back."""
+    incoming_plain = address_label_plain(incoming)
+    incoming_stored = address_label_stored(incoming) or incoming_plain
+    for index, row in enumerate(local_addresses or []):
+        if index in used or not isinstance(row, dict):
+            continue
+        stored = address_label_stored(row.get("address_type"))
+        if address_label_plain(stored).casefold() != incoming_plain.casefold():
+            continue
+        used.add(index)
+        if stored and stored != address_label_plain(stored):
+            return stored
+        return incoming_stored or incoming_plain
+    return incoming_stored or incoming_plain
+
+
 def _insert_contact_child_rows_from_google(
     conn,
     contact_id: int,
     fields: dict,
     *,
     local_relationships: list | None = None,
+    local_addresses: list | None = None,
 ) -> None:
     stored_labels = _cfs_relation_labels_from_user_defined(fields.get("user_defined") or [])
     local_labels = _cfs_relation_labels_from_local(local_relationships or [])
@@ -10997,8 +11015,13 @@ def _insert_contact_child_rows_from_google(
     addresses = fields.get("addresses") or []
     user_defined_coordinates = fields.get("user_defined_coordinates") or {}
     url_coordinate_candidates = fields.get("url_coordinate_candidates") or []
+    used_address_labels: set[int] = set()
     for index, address in enumerate(addresses, start=1):
-        address_type = _clean(address.get("formattedType") or address.get("type"))
+        address_type = _prefer_local_address_label(
+            address.get("formattedType") or address.get("type"),
+            local_addresses,
+            used_address_labels,
+        )
         structured = _google_address_structured_fields(address)
         formatted_address = structured["formatted_address"]
         street_address = structured["street_address"]
@@ -11118,6 +11141,7 @@ def _update_contact_from_google_person(conn, contact_id: int, fields: dict) -> N
         (int(contact_id),),
     ).fetchone()
     local_relationships = _load_contact_children(conn, "relationships", contact_id)
+    local_addresses = _load_contact_children(conn, "addresses", contact_id)
     photo = fields["photo"]
     existing_row = dict(existing) if existing else {}
     if existing_row and _remote_has_custom_drive_photo(existing_row):
@@ -11183,6 +11207,7 @@ def _update_contact_from_google_person(conn, contact_id: int, fields: dict) -> N
         contact_id,
         fields,
         local_relationships=local_relationships,
+        local_addresses=local_addresses,
     )
 
 
@@ -11248,9 +11273,9 @@ def _local_import_repeatable_rows(contact: dict) -> dict[str, list[tuple[str, st
             if isinstance(row, dict) and (_clean(row.get("relation_type")) or _clean(row.get("relation_value")))
         ],
         "addresses": [
-            (_clean(row.get("address_type")), _clean(row.get("formatted_address")))
+            (address_label_plain(row.get("address_type")), _clean(row.get("formatted_address")))
             for row in (contact.get("addresses") or [])
-            if isinstance(row, dict) and (_clean(row.get("address_type")) or _clean(row.get("formatted_address")))
+            if isinstance(row, dict) and (address_label_plain(row.get("address_type")) or _clean(row.get("formatted_address")))
         ],
     }
 
@@ -11695,7 +11720,7 @@ def import_google_contacts() -> int:
                     )
 
             for index, address in enumerate(addresses, start=1):
-                address_type = _clean(address.get("formattedType") or address.get("type"))
+                address_type = address_label_plain(address.get("formattedType") or address.get("type"))
                 structured = _google_address_structured_fields(address)
                 formatted_address = structured["formatted_address"]
                 street_address = structured["street_address"]

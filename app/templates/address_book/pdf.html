@@ -20,6 +20,7 @@
     <input type="hidden" name="meeting_table_column_gap_px" value="{{ selected_preset.meeting_table_column_gap_px }}">
     <input type="hidden" name="screen_preview_scale" value="{{ selected_preset.screen_preview_scale }}">
     <input type="hidden" name="print_order_json" value="{{ address_book_settings.print_order_json }}" data-address-book-pdf-print-order-json>
+    <input type="hidden" name="field_map_urls_json" value="{{ address_book_settings.field_map_urls_json }}" data-address-book-pdf-field-map-urls-json>
     <input type="hidden" name="line_height" value="{{ selected_preset.line_height }}" data-address-book-pdf-book-line-height>
     <input type="hidden" name="meeting_line_height_json" value="{{ address_book_settings.meeting_line_height_json }}" data-address-book-pdf-meeting-line-height-json>
     <input type="hidden" name="base_font_size_pt" value="{{ selected_preset.base_font_size_pt }}" data-address-book-pdf-book-font-size>
@@ -413,6 +414,15 @@
         </div>
         <div class="address-book-pdf-insert-file-block">
           <div class="address-book-pdf-insert-choice-row">
+            <button
+              type="button"
+              class="contact-notes-info-button address-book-pdf-insert-info-button"
+              data-address-book-pdf-insert-info-open
+              aria-label="About Workers list"
+              title="About Workers list"
+            >
+              <span aria-hidden="true">i</span>
+            </button>
             <label class="address-book-pdf-check-row address-book-pdf-insert-include-row">
               <input type="checkbox" data-address-book-pdf-insert-include>
               <span>Workers list</span>
@@ -425,14 +435,14 @@
             >
               Choose file
             </button>
+          </div>
+          <div class="address-book-pdf-field-maps-slot">
             <button
               type="button"
-              class="contact-notes-info-button address-book-pdf-insert-info-button"
-              data-address-book-pdf-insert-info-open
-              aria-label="About Workers list"
-              title="About Workers list"
+              class="secondary-button address-book-pdf-order-button"
+              data-address-book-pdf-field-maps-open
             >
-              <span aria-hidden="true">i</span>
+              Field maps
             </button>
           </div>
           <div class="address-book-pdf-calendar-block">
@@ -533,6 +543,20 @@
         <div class="app-modal-actions">
           <button type="button" class="contact-card-button contact-card-button-edit" data-address-book-pdf-order-apply>Save</button>
           <button type="button" class="contact-card-button contact-card-button-cancel" data-address-book-pdf-order-cancel>Close</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog class="app-modal address-book-pdf-field-maps-modal" data-address-book-pdf-field-maps-modal>
+      <div class="app-modal-panel address-book-pdf-field-maps-panel">
+        <div class="app-modal-header">
+          <h3 class="app-modal-title">Field maps</h3>
+          <p class="app-modal-copy">Paste the Google My Maps viewer link for each field. Leave a field blank if it should not be a link on the Table of Contents.</p>
+        </div>
+        <div class="address-book-pdf-field-maps-list" data-address-book-pdf-field-maps-list></div>
+        <div class="app-modal-actions">
+          <button type="button" class="contact-card-button contact-card-button-edit" data-address-book-pdf-field-maps-apply>Save</button>
+          <button type="button" class="contact-card-button contact-card-button-cancel" data-address-book-pdf-field-maps-cancel>Close</button>
         </div>
       </div>
     </dialog>
@@ -727,5 +751,5 @@
 
 {% block extra_scripts %}
   <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-  <script src="/static/js/address_book_pdf.js?v=91"></script>
+  <script src="/static/js/address_book_pdf.js?v=95"></script>
 {% endblock %}

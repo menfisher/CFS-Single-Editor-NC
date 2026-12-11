@@ -2,6 +2,7 @@ import csv
 from pathlib import Path
 
 from app.database import get_connection
+from app.services.address_format import address_label_stored
 
 
 CONTACT_REPEAT_GROUPS = {
@@ -135,7 +136,7 @@ def import_contacts_csv(csv_path: Path) -> int:
                     )
 
             for type_key, value_key, coord_key, position in CONTACT_REPEAT_GROUPS["addresses"]:
-                address_type = _clean(row.get(type_key))
+                address_type = address_label_stored(row.get(type_key))
                 formatted_address = _clean(row.get(value_key))
                 coordinates = _clean(row.get(coord_key))
                 if address_type or formatted_address or coordinates:

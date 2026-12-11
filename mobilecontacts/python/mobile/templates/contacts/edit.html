@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   {% include "includes/mobile_head.html" %}
   <title>Edit {{ contact.family_name }}{% if contact.given_name %}, {{ contact.given_name }}{% endif %}</title>
-  <link rel="stylesheet" href="/static/css/mobile.css?v=46">
+  <link rel="stylesheet" href="/static/css/mobile.css?v=47">
 </head>
 <body class="mobile-shell mobile-edit-page">
   {% include "includes/mobile_busy_modal.html" %}
@@ -31,25 +31,43 @@
     {% if name == "phone_type" and current_value|lower == "nh" %}
       {% set current_value = "Nursing Home" %}
     {% endif %}
-    {% set is_custom_value = current_value and current_value not in options %}
+    {% set stored_label = address_label_stored(current_value) if name == "address_type" else current_value %}
+    {% set plain_value = address_label_plain(stored_label) if name == "address_type" else current_value %}
+    {% set label_has_format = stored_label != plain_value if name == "address_type" else false %}
+    {% set is_custom_value = plain_value and (plain_value not in options or label_has_format) %}
+    {% set hidden_label = stored_label if (name == "address_type" and is_custom_value) else (plain_value if name == "address_type" else current_value) %}
     <div class="mobile-edit-type-control" data-contact-type-control>
-      <input type="hidden" name="{{ name }}" value="{{ current_value }}" data-contact-type-hidden>
+      <input type="hidden" name="{{ name }}" value="{{ hidden_label }}" data-contact-type-hidden>
       <select data-contact-type-select>
-        <option value="" data-blank-label="1" {% if not current_value %}selected{% endif %}></option>
+        <option value="" data-blank-label="1" {% if not plain_value %}selected{% endif %}></option>
         {% for option in options %}
-          <option value="{{ option }}" {% if current_value == option or (option == "Custom" and is_custom_value) %}selected{% endif %}>{{ option }}</option>
+          <option value="{{ option }}" {% if (plain_value == option and not label_has_format) or (option == "Custom" and is_custom_value) %}selected{% endif %}>{{ option }}</option>
         {% endfor %}
       </select>
       <div class="mobile-edit-custom-type-wrap" data-contact-type-custom-wrap>
-        <input
-          type="text"
-          class="mobile-edit-custom-type-input"
-          value="{% if is_custom_value %}{{ current_value }}{% endif %}"
-          placeholder="Custom label"
-          autocomplete="off"
-          data-contact-type-custom
-          {% if not is_custom_value %}disabled{% endif %}
-        >
+        {% if name == "address_type" %}
+          <div
+            class="mobile-edit-custom-type-input mobile-edit-rich-label"
+            contenteditable="true"
+            role="textbox"
+            aria-multiline="false"
+            aria-label="Custom label"
+            title="Select text, then press Command or Ctrl with B, I, or U for bold, italic, or underline"
+            data-placeholder="Custom label"
+            data-contact-type-custom
+            data-contact-type-rich
+          >{% if is_custom_value %}{{ address_label_html(stored_label) }}{% endif %}</div>
+        {% else %}
+          <input
+            type="text"
+            class="mobile-edit-custom-type-input"
+            value="{% if is_custom_value %}{{ current_value }}{% endif %}"
+            placeholder="Custom label"
+            autocomplete="off"
+            data-contact-type-custom
+            {% if not is_custom_value %}disabled{% endif %}
+          >
+        {% endif %}
       </div>
     </div>
   {%- endmacro %}
@@ -288,6 +306,7 @@
     <section class="mobile-panel mobile-edit-section">
       <div class="mobile-edit-section-header">
         <h2>Addresses</h2>
+        <p class="mobile-edit-address-label-hint">For a custom address label, select the text and press Command+B, Command+I, or Command+U on Mac, or Ctrl+B, Ctrl+I, or Ctrl+U on Windows, for bold, italic, or underline.</p>
         <button type="button" class="mobile-edit-add" data-add-row="addresses">+ Add</button>
       </div>
       <div class="mobile-edit-repeatable" data-row-list="addresses">
@@ -569,6 +588,89 @@
       return mobileIsBlankLabelValue(option.value) || mobileIsBlankLabelValue(option.textContent);
     }
 
+    const mobileEscapeRichLabelText = (text) => String(text || "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;");
+    const mobileRichLabelTag = { b: "strong", i: "em", u: "u" };
+    const mobileRichLabelAliases = { strong: ["strong", "b"], em: ["em", "i"], u: ["u"] };
+    function mobileNormalizeRichLabelHtml(html) {
+      const container = document.createElement("div");
+      container.innerHTML = html || "";
+      const renderNode = (node) => {
+        if (node.nodeType === Node.TEXT_NODE) return mobileEscapeRichLabelText(node.textContent || "");
+        if (node.nodeType !== Node.ELEMENT_NODE) return "";
+        const tag = node.tagName.toLowerCase();
+        if (tag === "script" || tag === "style") return "";
+        const children = Array.from(node.childNodes).map(renderNode).join("");
+        if (tag === "br" || tag === "div" || tag === "p") return ` ${children} `;
+        if (tag === "b" || tag === "strong") return `<strong>${children}</strong>`;
+        if (tag === "i" || tag === "em") return `<em>${children}</em>`;
+        if (tag === "u") return `<u>${children}</u>`;
+        return children;
+      };
+      let rendered = Array.from(container.childNodes).map(renderNode).join("");
+      rendered = rendered.replace(/\s+/g, " ").trim();
+      let previous = "";
+      while (previous !== rendered) {
+        previous = rendered;
+        rendered = rendered.replace(/<(strong|em|u)>\s*<\/\1>/g, "");
+      }
+      const probe = document.createElement("div");
+      probe.innerHTML = rendered;
+      const plain = (probe.textContent || "").replace(/\s+/g, " ").trim();
+      if (!plain) return "";
+      return rendered.includes("<") ? rendered : plain;
+    }
+    function mobilePlainRichLabelText(html) {
+      const probe = document.createElement("div");
+      probe.innerHTML = html || "";
+      return (probe.textContent || "").replace(/\s+/g, " ").trim();
+    }
+    function mobileIsRichLabel(node) {
+      return Boolean(node?.hasAttribute?.("data-contact-type-rich"));
+    }
+    function mobileReadCustomLabel(node) {
+      if (!node) return "";
+      if (mobileIsRichLabel(node)) return mobileNormalizeRichLabelHtml(node.innerHTML);
+      return String(node.value || "").trim();
+    }
+    function mobileApplyRichLabelCommand(editor, key) {
+      const tagName = mobileRichLabelTag[key];
+      if (!editor || !tagName) return;
+      editor.focus();
+      const selection = window.getSelection();
+      if (!selection || selection.rangeCount === 0) return;
+      if (!editor.contains(selection.anchorNode) || !editor.contains(selection.focusNode)) return;
+      if (selection.isCollapsed) {
+        document.execCommand("styleWithCSS", false, false);
+        document.execCommand(key === "b" ? "bold" : key === "i" ? "italic" : "underline", false);
+        return;
+      }
+      const aliasNames = mobileRichLabelAliases[tagName] || [tagName];
+      let existing = selection.anchorNode.nodeType === Node.ELEMENT_NODE
+        ? selection.anchorNode
+        : selection.anchorNode.parentElement;
+      while (existing && existing !== editor && !aliasNames.includes(existing.tagName.toLowerCase())) {
+        existing = existing.parentElement;
+      }
+      if (existing && existing !== editor) {
+        const parent = existing.parentNode;
+        while (existing.firstChild) parent.insertBefore(existing.firstChild, existing);
+        parent.removeChild(existing);
+        parent.normalize();
+        return;
+      }
+      const range = selection.getRangeAt(0);
+      const wrapper = document.createElement(tagName);
+      wrapper.appendChild(range.extractContents());
+      range.insertNode(wrapper);
+      const next = document.createRange();
+      next.selectNodeContents(wrapper);
+      selection.removeAllRanges();
+      selection.addRange(next);
+    }
+
     function mobileSyncTypeControl(control) {
       const select = control?.querySelector("[data-contact-type-select]");
       const customWrap = control?.querySelector("[data-contact-type-custom-wrap]");
@@ -579,17 +681,23 @@
       const option = mobileSelectedOption(select);
       const isBlank = mobileIsBlankOption(option);
       const isCustom = Boolean(option && !isBlank && option.value === "Custom");
+      const rich = mobileIsRichLabel(customInput);
 
       customWrap.style.setProperty("display", isCustom ? "block" : "none", "important");
 
       if (isCustom) {
-        customInput.disabled = false;
-        hiddenInput.value = customInput.value.trim() || "Custom";
+        if (!rich) customInput.disabled = false;
+        const stored = mobileReadCustomLabel(customInput);
+        const plain = rich ? mobilePlainRichLabelText(customInput.innerHTML) : stored;
+        hiddenInput.value = plain ? stored : "Custom";
         return;
       }
 
-      customInput.disabled = true;
-      customInput.value = "";
+      if (rich) customInput.innerHTML = "";
+      else {
+        customInput.disabled = true;
+        customInput.value = "";
+      }
       hiddenInput.value = isBlank ? "" : String(option?.value || "").trim();
     }
 
@@ -615,7 +723,46 @@
 
       select?.addEventListener("change", handleSelectUpdate);
       select?.addEventListener("blur", handleSelectUpdate);
-      customInput?.addEventListener("input", () => mobileSyncTypeControl(control));
+      customInput?.addEventListener("input", () => {
+        if (mobileIsRichLabel(customInput) && !(customInput.textContent || "").replace(/\s+/g, "").length) {
+          customInput.innerHTML = "";
+        }
+        mobileSyncTypeControl(control);
+      });
+      if (mobileIsRichLabel(customInput)) {
+        customInput.addEventListener("beforeinput", (event) => {
+          if (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak") {
+            event.preventDefault();
+          }
+        });
+        customInput.addEventListener("paste", (event) => {
+          event.preventDefault();
+          const text = String(event.clipboardData?.getData("text/plain") || "").replace(/\s+/g, " ").trim();
+          if (!text) return;
+          const inserted = document.execCommand("insertText", false, text);
+          if (!inserted) {
+            const selection = window.getSelection();
+            if (!selection || selection.rangeCount === 0) return;
+            const range = selection.getRangeAt(0);
+            range.deleteContents();
+            range.insertNode(document.createTextNode(text));
+            range.collapse(false);
+          }
+          mobileSyncTypeControl(control);
+        });
+        customInput.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            return;
+          }
+          if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+          const key = event.key.toLowerCase();
+          if (key !== "b" && key !== "i" && key !== "u") return;
+          event.preventDefault();
+          mobileApplyRichLabelCommand(customInput, key);
+          mobileSyncTypeControl(control);
+        });
+      }
       mobileSyncTypeControl(control);
     }
 

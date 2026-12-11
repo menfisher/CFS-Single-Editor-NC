@@ -14,7 +14,13 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
-from app.services.address_format import address_display_lines
+from app.services.address_format import (
+    ADDRESS_BOOK_LABEL_SEPARATOR,
+    address_display_lines,
+    address_label_plain,
+    address_label_style_runs,
+)
+from app.services.field_map_url_service import lookup_field_map_url, parse_field_map_urls
 from app.services.pdf_font_service import (
     add_embedded_pdf_font_set,
     pdf_font_resource_name,
@@ -211,6 +217,38 @@ def _match_key(value: object) -> str:
     return re.sub(r"[^a-z0-9]+", " ", _clean(value).lower()).strip()
 
 
+def _preview_section_match_score(
+    selected_field: str,
+    selected_meeting: str,
+    field_key: str,
+    meeting_key: str,
+) -> int:
+    """Prefer an exact meeting name over a shorter name that is only a prefix.
+
+    CHARLOTTE/ROCK HILL UNION MEETINGS must not reuse CHARLOTTE meeting data.
+    CHARLOTTE (PIPGRAS) can still match meeting data stored as CHARLOTTE.
+    """
+    if not selected_meeting or not meeting_key:
+        return -1
+    if meeting_key == selected_meeting:
+        meeting_score = 400
+    elif meeting_key.startswith(f"{selected_meeting} ") or selected_meeting.startswith(f"{meeting_key} "):
+        meeting_score = 200
+    elif meeting_key.startswith(selected_meeting) or selected_meeting.startswith(meeting_key):
+        meeting_score = 100
+    else:
+        return -1
+    if field_key == selected_field:
+        field_score = 20
+    elif field_key and selected_field and (
+        field_key.startswith(selected_field) or selected_field.startswith(field_key)
+    ):
+        field_score = 10
+    else:
+        field_score = 0
+    return meeting_score + field_score + min(len(meeting_key), 99)
+
+
 _CONTACTS_LIST_NAME = re.compile(r"^contacts\s*,\s*(.+)$", re.IGNORECASE)
 
 
@@ -232,6 +270,8 @@ def _meeting_place_keys(meeting_name: object) -> list[str]:
     if not name or _is_contacts_list_meeting(name):
         return []
     name = re.sub(r"\s*\([^)]*\)", "", name).strip()
+    if " - " in name:
+        name = name.split(" - ", 1)[0].strip()
     if "," in name:
         name = name.split(",", 1)[0].strip()
     keys: list[str] = []
@@ -259,6 +299,12 @@ def _contacts_list_place_keys(meeting_name: object) -> list[str]:
 
 def matching_contacts_meetings(meeting_name: object, meetings: list[dict]) -> list[dict]:
     """CONTACTS lists in this field whose place name matches the meeting."""
+    source_key = _match_key(meeting_name)
+    for meeting in meetings or []:
+        if not isinstance(meeting, dict):
+            continue
+        if _match_key(meeting.get("name")) == source_key and meeting.get("is_field_end_list"):
+            return []
     place_keys = set(_meeting_place_keys(meeting_name))
     if not place_keys:
         return []
@@ -1409,6 +1455,48 @@ def _text_width(
     return sum(widths.get(char, fallback) for char in normalized) * size / 1000.0
 
 
+def _address_label_print_runs(label: object) -> tuple[str, list[dict[str, Any]]]:
+    """Plain label plus styled pieces. Home labels are omitted from the book."""
+    plain = address_label_plain(label)
+    if not plain or plain.lower() == "home":
+        return "", []
+    runs = [
+        {
+            "text": str(run.get("text") or ""),
+            "bold": bool(run.get("bold")),
+            "italic": bool(run.get("italic")),
+            "underline": bool(run.get("underline")),
+        }
+        for run in address_label_style_runs(label)
+        if str(run.get("text") or "")
+    ]
+    return plain, runs
+
+
+def _styled_address_label_width(
+    line: str,
+    plain_label: str,
+    runs: list[dict[str, Any]],
+    size: float,
+    font_family: str,
+    plain_width,
+) -> float:
+    marker = f"{plain_label}{ADDRESS_BOOK_LABEL_SEPARATOR}"
+    if not runs or not plain_label or not line.startswith(marker):
+        return float(plain_width(line, size))
+    label_width = sum(
+        _text_width(
+            str(run.get("text") or ""),
+            size,
+            font_family,
+            bold=bool(run.get("bold")),
+            italic=bool(run.get("italic")),
+        )
+        for run in runs
+    )
+    return label_width + float(plain_width(line[len(plain_label):], size))
+
+
 _MEETING_GRID_COLUMNS = 28
 _DEFAULT_MEETING_TRIM_WIDTH_IN = 3.5
 _DEFAULT_MEETING_MARGIN_IN = 0.14
@@ -2343,6 +2431,7 @@ def _build_toc_pages(
     font_family: str = "Arial",
     title_font_size: float | None = None,
     toc_font_size: float | None = None,
+    field_map_urls: dict[str, str] | None = None,
 ) -> list[_PdfPage]:
     if not entries:
         return []
@@ -2416,7 +2505,8 @@ def _build_toc_pages(
 
     def draw_field_heading(field_name: str) -> None:
         nonlocal y, entries_on_page
-        page.lines.append(_PdfLine(field_name, margin_left, y, field_size, bold=True))
+        map_uri = lookup_field_map_url(field_name, field_map_urls or {})
+        page.lines.append(_PdfLine(field_name, margin_left, y, field_size, bold=True, uri=map_uri))
         y -= line_step
         entries_on_page += 1
 
@@ -3303,6 +3393,7 @@ def build_address_book_pdf(
     paper_book_cut_marks: bool = True,
 ) -> bytes:
     ordered_fields = order_address_book_fields(fields, print_order_mode, print_order_json)
+    field_map_urls = parse_field_map_urls(settings.get("field_map_urls_json"))
     page_width = max(72.0, float(layout.get("trim_width_in") or 3.5) * 72.0)
     page_height = max(72.0, float(layout.get("trim_height_in") or 5.5) * 72.0)
     margin_left = max(6.0, float(layout.get("margin_left_in") or 0.14) * 72.0)
@@ -3700,26 +3791,21 @@ def build_address_book_pdf(
     def matching_preview_section(field_name: str, meeting_name: str) -> dict:
         selected_field = _match_key(field_name)
         selected_meeting = _match_key(meeting_name)
+        best_section: dict = {}
+        best_score = -1
         for section in meeting_preview_sections:
-            meeting_key = _match_key(section.get("meeting"))
-            field_key = _match_key(section.get("field"))
-            meeting_matches = (
-                meeting_key == selected_meeting
-                or meeting_key.startswith(selected_meeting)
-                or selected_meeting.startswith(meeting_key)
+            if not isinstance(section, dict):
+                continue
+            score = _preview_section_match_score(
+                selected_field,
+                selected_meeting,
+                _match_key(section.get("field")),
+                _match_key(section.get("meeting")),
             )
-            field_matches = (
-                field_key == selected_field
-                or (selected_field and field_key.startswith(selected_field))
-                or (field_key and selected_field.startswith(field_key))
-            )
-            if meeting_matches and field_matches:
-                return section if isinstance(section, dict) else {}
-        for section in meeting_preview_sections:
-            meeting_key = _match_key(section.get("meeting"))
-            if meeting_key == selected_meeting or meeting_key.startswith(selected_meeting) or selected_meeting.startswith(meeting_key):
-                return section if isinstance(section, dict) else {}
-        return {}
+            if score > best_score:
+                best_score = score
+                best_section = section
+        return best_section
 
     def meeting_rows(field_name: str, meeting_name: str) -> list[dict]:
         return list(matching_preview_section(field_name, meeting_name).get("rows") or [])
@@ -3744,6 +3830,9 @@ def build_address_book_pdf(
         for address in addresses:
             entry = address if isinstance(address, dict) else {"text": address}
             address_text = _clean(entry.get("text"))
+            label_plain, label_runs = _address_label_print_runs(
+                entry.get("address_type_html") or entry.get("address_type")
+            )
             address_line_count += len(
                 address_display_lines(
                     address_text,
@@ -3752,9 +3841,12 @@ def build_address_book_pdf(
                     city=_clean(entry.get("city")),
                     region=_clean(entry.get("region")),
                     postal_code=_clean(entry.get("postal_code")),
-                    label=_clean(entry.get("address_type")),
+                    label=label_plain,
+                    separator=ADDRESS_BOOK_LABEL_SEPARATOR,
                     max_width=address_max_width,
-                    text_width=lambda value, size=font_size: tw(value, size),
+                    text_width=lambda value, size=font_size, label_plain=label_plain, label_runs=label_runs: (
+                        _styled_address_label_width(str(value or ""), label_plain, label_runs, size, font_family, tw)
+                    ),
                 )
             )
         first_line_max_width = max(24.0, page_width - margin_right - main_text_x)
@@ -4079,25 +4171,35 @@ def build_address_book_pdf(
                     )
                     # Addresses never use the phone column, even when right-aligned.
                     address_max_width = max(24, page_width - margin_right - continuation_x)
-                    address_lines: list[tuple[str, str, bool]] = []
+                    address_lines: list[tuple[str, str, bool, list]] = []
                     for address in addresses:
                         entry = address if isinstance(address, dict) else {"text": address}
                         address_text = _clean(entry.get("text"))
                         coordinates = _clean(entry.get("coordinates"))
                         has_coordinates = bool(entry.get("has_coordinates") or coordinates)
                         uri = _map_url(provider, coordinates, address_text)
-                        for line in address_display_lines(
-                            address_text,
-                            street_address=_clean(entry.get("street_address")),
-                            extended_address=_clean(entry.get("extended_address")),
-                            city=_clean(entry.get("city")),
-                            region=_clean(entry.get("region")),
-                            postal_code=_clean(entry.get("postal_code")),
-                            label=_clean(entry.get("address_type")),
-                            max_width=address_max_width,
-                            text_width=lambda value, size=font_size: tw(value, size),
+                        label_plain, label_runs = _address_label_print_runs(
+                            entry.get("address_type_html") or entry.get("address_type")
+                        )
+                        for line_index, line in enumerate(
+                            address_display_lines(
+                                address_text,
+                                street_address=_clean(entry.get("street_address")),
+                                extended_address=_clean(entry.get("extended_address")),
+                                city=_clean(entry.get("city")),
+                                region=_clean(entry.get("region")),
+                                postal_code=_clean(entry.get("postal_code")),
+                                label=label_plain,
+                                separator=ADDRESS_BOOK_LABEL_SEPARATOR,
+                                max_width=address_max_width,
+                                text_width=lambda value, size=font_size, label_plain=label_plain, label_runs=label_runs: (
+                                    _styled_address_label_width(
+                                        str(value or ""), label_plain, label_runs, size, font_family, tw
+                                    )
+                                ),
+                            )
                         ):
-                            address_lines.append((line, uri, has_coordinates))
+                            address_lines.append((line, uri, has_coordinates, label_runs if line_index == 0 else []))
                     first_line_max_width = max(24.0, page_width - margin_right - main_text_x)
                     name_lines = contact_name_lines(
                         contact, name, name_max_width, first_line_max_width=first_line_max_width
@@ -4198,8 +4300,8 @@ def build_address_book_pdf(
                     below_lines: list[tuple] = []
                     if pb_own_runs:
                         below_lines.append(("pb", pb_own_runs, "", False))
-                    for address_line, address_uri, address_has_coordinates in address_lines:
-                        below_lines.append(("addr", address_line, address_uri, address_has_coordinates))
+                    for address_line, address_uri, address_has_coordinates, address_label_runs in address_lines:
+                        below_lines.append(("addr", address_line, address_uri, address_has_coordinates, address_label_runs))
                     for pa_runs in pa_run_lines:
                         below_lines.append(("pa", pa_runs, "", False))
                     for line_index in range(max(0, len(phones) - phones_drawn, len(below_lines))):
@@ -4214,12 +4316,20 @@ def build_address_book_pdf(
                         if phone_index < len(phones):
                             draw_phone(phones[phone_index], continuation=True)
                         if line_index < len(below_lines):
-                            kind, line, uri, has_coordinates = below_lines[line_index]
+                            item = below_lines[line_index]
+                            kind, line, uri, has_coordinates = item[:4]
+                            label_runs = item[4] if kind == "addr" and len(item) > 4 else []
                             # Line up left-aligned addresses with wrapped children and pa/ notes.
                             min_address_x = continuation_x
                             x = min_address_x
                             if address_align_right:
-                                line_width = note_runs_width(line) if kind in ("pb", "pa") else tw(line, font_size)
+                                if kind in ("pb", "pa"):
+                                    line_width = note_runs_width(line)
+                                else:
+                                    plain_label = "".join(str(run.get("text") or "") for run in label_runs)
+                                    line_width = _styled_address_label_width(
+                                        line, plain_label, label_runs, font_size, font_family, tw
+                                    )
                                 x = max(
                                     min_address_x,
                                     page_width - margin_right - line_width,
@@ -4227,10 +4337,60 @@ def build_address_book_pdf(
                             if kind in ("pb", "pa"):
                                 add_note_runs(line, x)
                             else:
-                                add_text(line, x, uri=uri, italic=address_italic and not has_coordinates)
+                                line_italic = address_italic and not has_coordinates
+                                plain_label = "".join(str(run.get("text") or "") for run in label_runs)
+                                marker = f"{plain_label}{ADDRESS_BOOK_LABEL_SEPARATOR}"
+                                if label_runs and line.startswith(marker):
+                                    cursor = x
+                                    for run in label_runs:
+                                        text = str(run.get("text") or "")
+                                        if not text:
+                                            continue
+                                        is_bold = bool(run.get("bold"))
+                                        is_italic = bool(run.get("italic")) or line_italic
+                                        width = _text_width(
+                                            text, font_size, font_family, bold=is_bold, italic=is_italic
+                                        )
+                                        add_text(text, cursor, bold=is_bold, italic=is_italic, uri=uri)
+                                        if run.get("underline"):
+                                            rule_y = y - (font_size * 0.18)
+                                            page.rules.append(_PdfRule(cursor, rule_y, cursor + width, rule_y, 0.35))
+                                        cursor += width
+                                    add_text(line[len(plain_label):], cursor, uri=uri, italic=line_italic)
+                                else:
+                                    add_text(line, x, uri=uri, italic=line_italic)
                         y -= row_step
                     y -= line_step * 0.25
             draw_printed_contacts(list(meeting.get("contacts") or []))
+
+            def drop_drawn_block_to_bottom(
+                line_mark: int,
+                rule_mark: int,
+                index_mark: int,
+                draw_page,
+            ) -> None:
+                nonlocal y
+                if page is not draw_page:
+                    return
+                new_lines = page.lines[line_mark:]
+                new_rules = page.rules[rule_mark:]
+                lowest_points = [line.y for line in new_lines]
+                lowest_points.extend(min(rule.y1, rule.y2) for rule in new_rules)
+                if not lowest_points:
+                    return
+                drop = min(lowest_points) - (margin_bottom + line_step)
+                if drop <= 1:
+                    return
+                for line in new_lines:
+                    line.y -= drop
+                for rule in new_rules:
+                    rule.y1 -= drop
+                    rule.y2 -= drop
+                for entry in index_entries[index_mark:]:
+                    if entry.page == page_number:
+                        entry.target_y -= drop
+                y -= drop
+
             bible_rows = meeting_rows(field_name, meeting_name) if include_bible_study else []
             if bible_rows:
                 bible_chunks = _meeting_row_chunks(bible_rows)
@@ -4324,23 +4484,7 @@ def build_address_book_pdf(
                     add_center(related_name, font_size + 1, bold=True)
                     add_rule()
                     draw_printed_contacts(related_contacts)
-                if page is draw_page:
-                    new_lines = page.lines[line_mark:]
-                    new_rules = page.rules[rule_mark:]
-                    lowest_points = [line.y for line in new_lines]
-                    lowest_points.extend(min(rule.y1, rule.y2) for rule in new_rules)
-                    if lowest_points:
-                        drop = min(lowest_points) - (margin_bottom + line_step)
-                        if drop > 1:
-                            for line in new_lines:
-                                line.y -= drop
-                            for rule in new_rules:
-                                rule.y1 -= drop
-                                rule.y2 -= drop
-                            for entry in index_entries[index_mark:]:
-                                if entry.page == page_number:
-                                    entry.target_y -= drop
-                            y -= drop
+                drop_drawn_block_to_bottom(line_mark, rule_mark, index_mark, draw_page)
             if pack_complete_meetings:
                 if is_last_meeting:
                     add_footer(field_name)
@@ -4451,6 +4595,7 @@ def build_address_book_pdf(
                 font_family=font_family,
                 title_font_size=layout.get("title_font_size_pt"),
                 toc_font_size=layout.get("toc_font_size_pt"),
+                field_map_urls=field_map_urls,
             )
             if len(toc_pages) == toc_page_count:
                 break
@@ -4587,6 +4732,7 @@ def build_address_book_pdf(
                     font_family=font_family,
                     title_font_size=layout.get("title_font_size_pt"),
                     toc_font_size=layout.get("toc_font_size_pt"),
+                    field_map_urls=field_map_urls,
                 )
                 pages_before_calendars = (
                     len(cover_pages) + len(insert_pages) + len(toc_pages) + content_page_count + len(index_pages)
