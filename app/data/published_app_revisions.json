@@ -2,8 +2,13 @@
   "format": "contactsfreeshare.published_revisions.v1",
   "revisions": [
     {
-      "version": "1.265",
+      "version": "1.266",
+      "date_display": "12/11/2026",
+      "description": "Address labels can be bold, italic, or underlined and print as Label - address. TOC field names can open Google My Maps. Field lists no longer reuse another meeting's Bible Study or CONTACTS list."
+    },
+    {
       "date_display": "12/7/2026",
+      "version": "1.265",
       "description": "Address Book can use a PDF as the cover picture."
     },
     {
