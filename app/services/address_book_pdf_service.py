@@ -2351,11 +2351,22 @@ def _cover_title_lines(text: object, size: float, max_width: float) -> list[str]
 # the cut edge. Lift them inside the unused bottom band. Content pagination still
 # keys off margin_bottom, so body lines do not reflow.
 _PAGE_FOOTER_LIFT_PT = 4.0
+_CONTACTS_GROUP_FOOTER_GAP_PT = 0.0625 * 72.0  # 1/16 inch of clear space
 
 
 def _page_footer_y(margin_bottom: float) -> float:
     half = float(margin_bottom) * 0.5
     return min(half + _PAGE_FOOTER_LIFT_PT, max(half, float(margin_bottom) - 1.0))
+
+
+def _contacts_group_content_bottom(margin_bottom: float, font_size: float) -> float:
+    """Lowest CONTACTS-list baseline: 1/16 inch of clear space above the footer."""
+    size = max(4.0, float(font_size))
+    footer_y = _page_footer_y(margin_bottom)
+    # Bold footer glyphs sit a little above the em square, so add a small
+    # pad and keep the 1/16" in the visible white space.
+    footer_top = footer_y + size + 1.0
+    return footer_top + _CONTACTS_GROUP_FOOTER_GAP_PT
 
 
 def _separator_footer_y(margin_bottom: float) -> float:
@@ -3491,8 +3502,15 @@ def build_address_book_pdf(
                 current_toc_entry.heading_lines.append(heading_line)
             add_rule()
 
-    def ensure_space(lines_needed: int | float, field_name: str = "", meeting_heading: str = "") -> None:
-        if y - (lines_needed * line_step) < margin_bottom:
+    def ensure_space(
+        lines_needed: int | float,
+        field_name: str = "",
+        meeting_heading: str = "",
+        *,
+        bottom: float | None = None,
+    ) -> None:
+        floor = margin_bottom if bottom is None else float(bottom)
+        if y - (lines_needed * line_step) < floor:
             add_footer(field_name)
             new_page(field_name, meeting_heading)
 
@@ -3817,14 +3835,16 @@ def build_address_book_pdf(
         space_before_size = _meeting_space_before_font_size_pt(preview_section)
         return space_before_size * current_meeting_line_height
 
-    def estimate_contact_block_height(contact: dict[str, Any]) -> float:
+    def contact_print_row_count(contact: dict[str, Any]) -> float:
+        """Match the printed contact: a child line and an address line cost the same."""
+        from app.services.field_list_service import print_book_note_runs, print_note_font_size
+
         phones = list(contact.get("phones") or [])
         addresses = list(contact.get("address_entries") or contact.get("addresses") or [])
         name = _clean(contact.get("name"))
-        phone_x, _phone_code_x, main_text_x, continuation_x, name_max_width = _contact_text_columns(
+        _phone_x, _phone_code_x, main_text_x, continuation_x, name_max_width = _contact_text_columns(
             margin_left, page_width, margin_right, font_size, tw
         )
-        # Addresses never use the phone column, even when right-aligned.
         address_max_width = max(24, page_width - margin_right - continuation_x)
         address_line_count = 0
         for address in addresses:
@@ -3845,7 +3865,9 @@ def build_address_book_pdf(
                     separator=ADDRESS_BOOK_LABEL_SEPARATOR,
                     max_width=address_max_width,
                     text_width=lambda value, size=font_size, label_plain=label_plain, label_runs=label_runs: (
-                        _styled_address_label_width(str(value or ""), label_plain, label_runs, size, font_family, tw)
+                        _styled_address_label_width(
+                            str(value or ""), label_plain, label_runs, size, font_family, tw
+                        )
                     ),
                 )
             )
@@ -3853,17 +3875,39 @@ def build_address_book_pdf(
         name_lines = contact_name_lines(
             contact, name, name_max_width, first_line_max_width=first_line_max_width
         )
-        phones_drawn = min(len(phones), len(name_lines))
-        note_rows = sum(
-            1
-            for value in (
-                *(contact.get("print_book_name") or []),
-                *(contact.get("print_after_address") or []),
+        pb_values = [str(item).rstrip() for item in (contact.get("print_book_name") or []) if str(item or "").strip()]
+        pa_count = sum(1 for item in (contact.get("print_after_address") or []) if str(item or "").strip())
+        pb_own = 0
+        if pb_values:
+            pb_inline_runs = [
+                run
+                for value in pb_values
+                for run in print_book_note_runs(value, default_gap=" ")
+            ]
+            note_width = sum(
+                _text_width(
+                    str(run.get("text") or ""),
+                    print_note_font_size(font_size, run),
+                    font_family,
+                    bold=bool(run.get("bold")),
+                    italic=bool(run.get("italic")),
+                )
+                for run in pb_inline_runs
             )
-            if str(value or "").strip()
-        )
-        extra_rows = max(0, len(phones) - phones_drawn, address_line_count + note_rows)
-        return (len(name_lines) + extra_rows + 0.25) * line_step
+            name_width = (
+                _contact_name_line_width(name_lines[0], font_size, font_family, bold_last_name=True)
+                if name_lines
+                else 0.0
+            )
+            if not name_lines or main_text_x + name_width + note_width > page_width - margin_right:
+                pb_own = 1
+        below_count = pb_own + address_line_count + pa_count
+        phones_in_names = min(len(phones), len(name_lines))
+        continuation_lines = max(0, len(phones) - phones_in_names, below_count)
+        return len(name_lines) + continuation_lines + 0.25
+
+    def estimate_contact_block_height(contact: dict[str, Any]) -> float:
+        return contact_print_row_count(contact) * line_step
 
     def estimate_bible_block_height(field_name: str, meeting_name: str, meeting: dict | None = None) -> float:
         if not include_bible_study:
@@ -4082,9 +4126,21 @@ def build_address_book_pdf(
             if current_toc_entry:
                 current_toc_entry.heading_lines.append(heading_line)
             add_rule()
-            def draw_printed_contacts(contacts: list) -> None:
+            def draw_printed_contacts(
+                contacts: list,
+                *,
+                content_bottom: float | None = None,
+                spare_lines: float = 1.0,
+                overflow_heading: str = "",
+            ) -> None:
                 nonlocal y
                 from app.services.field_list_service import print_book_note_runs, print_note_font_size
+                contact_floor = margin_bottom if content_bottom is None else float(content_bottom)
+                spare = max(0.0, float(spare_lines))
+                break_heading = overflow_heading or heading
+                # Related CONTACTS lists reserve spare_lines=0 and only need the last
+                # printed baseline above the footer gap, not a phantom extra line.
+                tight_bottom = content_bottom is not None
 
                 def kept_note(item: object) -> str:
                     text = str(item or "").rstrip()
@@ -4245,7 +4301,10 @@ def build_address_book_pdf(
                     below_count = (1 if pb_own_runs else 0) + len(address_lines) + len(pa_run_lines)
                     continuation_lines = max(0, len(phones) - phones_in_names, below_count)
                     row_lines = len(name_lines) + continuation_lines
-                    ensure_space(row_lines + 1, field_name, heading)
+                    lines_needed = row_lines + spare
+                    if tight_bottom:
+                        lines_needed = max(0.0, row_lines - 1)
+                    ensure_space(lines_needed, field_name, break_heading, bottom=contact_floor)
                     index_name = _index_contact_name(name)
                     if index_name:
                         index_entries.append(_IndexEntry(name=index_name, page=page_number, target_y=min(page_height, y + (font_size * 2.4))))
@@ -4311,7 +4370,12 @@ def build_address_book_pdf(
                                 below_lines[line_index][1],
                                 shrink=(phones_drawn + line_index) >= len(phones),
                             )
-                        ensure_space(row_step / line_step if line_step else 1, field_name, heading)
+                        ensure_space(
+                            0 if tight_bottom else (row_step / line_step if line_step else 1),
+                            field_name,
+                            break_heading,
+                            bottom=contact_floor,
+                        )
                         phone_index = phones_drawn + line_index
                         if phone_index < len(phones):
                             draw_phone(phones[phone_index], continuation=True)
@@ -4362,34 +4426,6 @@ def build_address_book_pdf(
                         y -= row_step
                     y -= line_step * 0.25
             draw_printed_contacts(list(meeting.get("contacts") or []))
-
-            def drop_drawn_block_to_bottom(
-                line_mark: int,
-                rule_mark: int,
-                index_mark: int,
-                draw_page,
-            ) -> None:
-                nonlocal y
-                if page is not draw_page:
-                    return
-                new_lines = page.lines[line_mark:]
-                new_rules = page.rules[rule_mark:]
-                lowest_points = [line.y for line in new_lines]
-                lowest_points.extend(min(rule.y1, rule.y2) for rule in new_rules)
-                if not lowest_points:
-                    return
-                drop = min(lowest_points) - (margin_bottom + line_step)
-                if drop <= 1:
-                    return
-                for line in new_lines:
-                    line.y -= drop
-                for rule in new_rules:
-                    rule.y1 -= drop
-                    rule.y2 -= drop
-                for entry in index_entries[index_mark:]:
-                    if entry.page == page_number:
-                        entry.target_y -= drop
-                y -= drop
 
             bible_rows = meeting_rows(field_name, meeting_name) if include_bible_study else []
             if bible_rows:
@@ -4463,28 +4499,86 @@ def build_address_book_pdf(
                 if related_name and related_contacts:
                     related_sections.append((related_name, related_contacts))
             if related_sections:
+                contacts_floor = _contacts_group_content_bottom(margin_bottom, font_size)
+                group_gap = _CONTACTS_GROUP_FOOTER_GAP_PT
+                heading_height = group_gap + (line_step * 2)
                 block_height = 0.0
                 for _related_name, related_contacts in related_sections:
-                    block_height += line_step * 2.6
+                    block_height += heading_height
                     for related_contact in related_contacts:
                         block_height += estimate_contact_block_height(related_contact)
-                # The contact drawer asks for one spare line, so keep that
-                # cushion or the last row will jump to the next page.
-                needed_height = block_height + line_step
-                if y - needed_height < margin_bottom:
+                if y - block_height < margin_bottom:
                     add_footer(field_name)
                     new_page(field_name, heading)
+
+                def drop_contacts_block_to_footer(
+                    target_page,
+                    line_mark: int,
+                    rule_mark: int,
+                    index_mark: int,
+                    target_page_number: int,
+                    *,
+                    content_bottom: float,
+                ) -> None:
+                    nonlocal y
+                    footer_re = re.compile(r"^.+ - Page \d+$")
+                    new_lines = [
+                        line
+                        for line in target_page.lines[line_mark:]
+                        if not footer_re.match(str(line.text or "").strip())
+                    ]
+                    new_rules = target_page.rules[rule_mark:]
+                    lowest_points = [line.y for line in new_lines]
+                    lowest_points.extend(min(rule.y1, rule.y2) for rule in new_rules)
+                    if not lowest_points:
+                        return
+                    drop = min(lowest_points) - float(content_bottom)
+                    if drop <= 1:
+                        return
+                    for line in new_lines:
+                        line.y -= drop
+                    for rule in new_rules:
+                        rule.y1 -= drop
+                        rule.y2 -= drop
+                    for entry in index_entries[index_mark:]:
+                        if entry.page == target_page_number:
+                            entry.target_y -= drop
+                    if target_page is page:
+                        y -= drop
+
+                start_page = page
+                start_page_number = page_number
                 line_mark = len(page.lines)
                 rule_mark = len(page.rules)
                 index_mark = len(index_entries)
-                draw_page = page
                 for related_name, related_contacts in related_sections:
-                    ensure_space(3, field_name, heading)
-                    y -= line_step * 0.6
+                    ensure_space(2 + (group_gap / line_step if line_step else 0), field_name, heading)
+                    y -= group_gap
                     add_center(related_name, font_size + 1, bold=True)
                     add_rule()
-                    draw_printed_contacts(related_contacts)
-                drop_drawn_block_to_bottom(line_mark, rule_mark, index_mark, draw_page)
+                    draw_printed_contacts(
+                        related_contacts,
+                        content_bottom=contacts_floor,
+                        spare_lines=0,
+                        overflow_heading=related_name,
+                    )
+                drop_contacts_block_to_footer(
+                    start_page,
+                    line_mark,
+                    rule_mark,
+                    index_mark,
+                    start_page_number,
+                    content_bottom=contacts_floor,
+                )
+                if page is not start_page:
+                    drop_contacts_block_to_footer(
+                        page,
+                        0,
+                        0,
+                        index_mark,
+                        page_number,
+                        content_bottom=contacts_floor,
+                    )
             if pack_complete_meetings:
                 if is_last_meeting:
                     add_footer(field_name)

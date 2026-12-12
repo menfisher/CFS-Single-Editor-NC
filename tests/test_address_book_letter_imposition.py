@@ -1,9 +1,11 @@
 import unittest
 
 from app.services.address_book_pdf_service import (
+    _CONTACTS_GROUP_FOOTER_GAP_PT,
     _PdfLine,
     _PdfPage,
     _PdfRule,
+    _contacts_group_content_bottom,
     _draw_cut_marks,
     _impose_pages_to_letter,
     _letter_block_offset_x,
@@ -75,6 +77,14 @@ class AddressBookLetterImpositionTests(unittest.TestCase):
         footer_y = _page_footer_y(margin_bottom)
         self.assertGreater(footer_y, margin_bottom / 2.0)
         self.assertLess(footer_y, margin_bottom)
+
+    def test_contacts_group_keeps_a_sixteenth_inch_above_the_footer(self) -> None:
+        margin_bottom = 0.14 * 72.0
+        font_size = 10.0
+        footer_y = _page_footer_y(margin_bottom)
+        floor = _contacts_group_content_bottom(margin_bottom, font_size)
+        self.assertAlmostEqual(floor - (footer_y + font_size + 1.0), _CONTACTS_GROUP_FOOTER_GAP_PT)
+        self.assertAlmostEqual(_CONTACTS_GROUP_FOOTER_GAP_PT, 0.0625 * 72.0)
 
     def test_imposed_sheets_can_omit_cut_marks(self) -> None:
         pages = [_PdfPage(3.5 * 72.0, 5.0 * 72.0) for _ in range(4)]
