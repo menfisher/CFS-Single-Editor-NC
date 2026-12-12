@@ -270,11 +270,14 @@ def _meeting_place_keys(meeting_name: object) -> list[str]:
     if not name or _is_contacts_list_meeting(name):
         return []
     name = re.sub(r"\s*\([^)]*\)", "", name).strip()
+    keys: list[str] = []
     if " - " in name:
+        qualified = _place_key(name.split(",", 1)[0].strip() if "," in name else name)
+        if qualified:
+            keys.append(qualified)
         name = name.split(" - ", 1)[0].strip()
     if "," in name:
         name = name.split(",", 1)[0].strip()
-    keys: list[str] = []
     for part in re.split(r"\s*/\s*", name):
         key = _place_key(part)
         if key and key not in keys:
@@ -287,10 +290,14 @@ def _contacts_list_place_keys(meeting_name: object) -> list[str]:
     if not match:
         return []
     rest = match.group(1).strip()
+    rest = re.sub(r"\s*\([^)]*\)", "", rest).strip()
     rest = re.sub(r"\s+areas?\s*$", "", rest, flags=re.IGNORECASE).strip()
     rest = re.sub(r",\s*[A-Za-z]{2}\s*$", "", rest).strip()
     keys: list[str] = []
-    for part in re.split(r"\s*(?:&|/)\s*", rest):
+    # "CONTACTS, WAKE FOREST - SPANISH AREA" must keep the qualifier so it
+    # pairs with "WAKE FOREST - SPANISH" and not "RALEIGH/WAKE FOREST".
+    parts = [rest] if " - " in rest else re.split(r"\s*(?:&|/)\s*", rest)
+    for part in parts:
         key = _place_key(part)
         if key and key not in keys:
             keys.append(key)

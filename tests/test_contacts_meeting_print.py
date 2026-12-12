@@ -84,6 +84,32 @@ class ContactsMeetingMatchTests(unittest.TestCase):
             ["CONTACTS, Franklin Area"],
         )
 
+    def test_hyphenated_contacts_list_pairs_with_the_same_hyphenated_meeting(self) -> None:
+        meetings = _meetings() + [
+            {"name": "WAKE FOREST - SPANISH", "contacts": [{"name": "Ada Spanish"}]},
+            {
+                "name": "CONTACTS, WAKE FOREST - SPANISH AREA",
+                "contacts": [{"name": "Bea Area"}],
+            },
+            {"name": "FRANKLIN - GA WORKERS", "contacts": [{"name": "Cam Franklin"}]},
+            {
+                "name": "CONTACTS, FRANKLIN - GA WORKERS AREA",
+                "contacts": [{"name": "Dee Area"}],
+            },
+        ]
+        self.assertEqual(
+            [item["name"] for item in matching_contacts_meetings("WAKE FOREST - SPANISH", meetings)],
+            ["CONTACTS, WAKE FOREST - SPANISH AREA"],
+        )
+        self.assertNotIn(
+            "CONTACTS, WAKE FOREST - SPANISH AREA",
+            [item["name"] for item in matching_contacts_meetings("RALEIGH/WAKE FOREST", meetings)],
+        )
+        self.assertEqual(
+            [item["name"] for item in matching_contacts_meetings("FRANKLIN - GA WORKERS", meetings)],
+            ["CONTACTS, FRANKLIN - GA WORKERS AREA"],
+        )
+
     def test_field_list_does_not_pair_with_a_city_contacts_list(self) -> None:
         meetings = _meetings() + [
             {
@@ -163,6 +189,68 @@ class ContactsMeetingPdfTests(unittest.TestCase):
         self.assertLess(positions["Bea Contact"], positions[footer_key])
         self.assertLess(positions[footer_key] - positions["Bea Contact"], 80)
         self.assertGreaterEqual(boxes[footer_key][1] - boxes["Bea Contact"][3], (0.0625 * 72) - 1.0)
+
+    def test_hyphenated_contacts_list_sits_on_its_meeting_page_above_the_footer(self) -> None:
+        pdf = build_address_book_pdf(
+            fields=[
+                {
+                    "name": "NC Eastern Field/Raleigh",
+                    "meetings": [
+                        {
+                            "name": "WAKE FOREST - SPANISH",
+                            "contacts": [{"name": "Ada Host", "phones": [], "addresses": []}],
+                        },
+                        {
+                            "name": "CONTACTS, WAKE FOREST - SPANISH AREA",
+                            "contacts": [
+                                {
+                                    "name": "BELTRAN, Adriana",
+                                    "phones": [],
+                                    "addresses": [{"text": "5620 Mial Plantation Rd, Raleigh, NC 27610-9766"}],
+                                }
+                            ],
+                        },
+                        {
+                            "name": "RALEIGH/WAKE FOREST",
+                            "contacts": [{"name": "Lee Raleigh", "phones": [], "addresses": []}],
+                        },
+                    ],
+                }
+            ],
+            meeting_preview_sections=[],
+            settings={"meeting_page_mode": "one_meeting", "include_bible_study_union_info": 0},
+            layout={
+                "trim_width_in": 2.91,
+                "trim_height_in": 4.85,
+                "base_font_size_pt": 6,
+                "line_height": 1.08,
+                "margin_bottom_in": 0,
+                "font_family": "Verdana",
+            },
+            print_order_mode="default",
+            print_order_json="",
+        )
+        document = fitz.open(stream=pdf, filetype="pdf")
+        pages = [page.get_text() for page in document]
+        spanish = next(text for text in pages if text.startswith("WAKE FOREST - SPANISH"))
+        self.assertIn("CONTACTS, WAKE FOREST - SPANISH AREA", spanish)
+        self.assertIn("BELTRAN, Adriana", spanish)
+        self.assertFalse(any(text.startswith("CONTACTS, WAKE FOREST - SPANISH AREA") for text in pages))
+        self.assertTrue(all("BELTRAN" not in text for text in pages if text.startswith("RALEIGH/WAKE FOREST")))
+        meeting_page = next(page for page in document if page.get_text().startswith("WAKE FOREST - SPANISH"))
+        footer = None
+        beltran_bottom = 0.0
+        for block in meeting_page.get_text("dict")["blocks"]:
+            for line in block.get("lines", []):
+                text = "".join(span.get("text", "") for span in line.get("spans", [])).strip()
+                if text.startswith("NC Eastern Field/Raleigh - Page"):
+                    footer = line["bbox"]
+                elif "27610" in text or text.startswith("BELTRAN"):
+                    beltran_bottom = max(beltran_bottom, line["bbox"][3])
+        self.assertIsNotNone(footer)
+        gap = footer[1] - beltran_bottom
+        self.assertGreaterEqual(gap, (0.0625 * 72) - 1.0)
+        self.assertLess(gap, (0.0625 * 72) + 12.0)
 
     def test_contacts_list_keeps_a_sixteenth_inch_above_the_footer_when_the_page_is_full(self) -> None:
         contacts = [
