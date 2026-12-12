@@ -2,8 +2,13 @@
   "format": "contactsfreeshare.published_revisions.v1",
   "revisions": [
     {
-      "version": "1.267",
+      "version": "1.268",
       "date_display": "12/11/2026",
+      "description": "Hyphenated CONTACTS lists such as Wake Forest - Spanish and Franklin - GA Workers pair with their meetings and sit 1/16 inch above the footer."
+    },
+    {
+      "date_display": "12/11/2026",
+      "version": "1.267",
       "description": "Paired CONTACTS lists sit 1/16 inch above the footer and grow up the page when needed, instead of jumping to the next page."
     },
     {
