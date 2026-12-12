@@ -2,8 +2,13 @@
   "format": "contactsfreeshare.published_revisions.v1",
   "revisions": [
     {
-      "version": "1.266",
+      "version": "1.267",
       "date_display": "12/11/2026",
+      "description": "Paired CONTACTS lists sit 1/16 inch above the footer and grow up the page when needed, instead of jumping to the next page."
+    },
+    {
+      "date_display": "12/11/2026",
+      "version": "1.266",
       "description": "Address labels can be bold, italic, or underlined and print as Label - address. TOC field names can open Google My Maps. Field lists no longer reuse another meeting's Bible Study or CONTACTS list."
     },
     {

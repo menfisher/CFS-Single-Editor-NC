@@ -1,22 +1,22 @@
 {
   "format": "contactsfreeshare.app_update.v1",
-  "latest_version": "1.266",
+  "latest_version": "1.267",
   "edition": "single-editor",
   "release_date": "2026-12-11",
   "notes": "Describe what changed in this release.",
   "packages": {
     "mac": {
       "label": "Mac",
-      "filename": "ContactsFreeShare-SingleEditor-1.266-mac.zip",
-      "download_url": "ContactsFreeShare-SingleEditor-1.266-mac.zip",
+      "filename": "ContactsFreeShare-SingleEditor-1.267-mac.zip",
+      "download_url": "ContactsFreeShare-SingleEditor-1.267-mac.zip",
       "file_id": "",
       "mime_type": "application/zip"
     }
 ,
     "windows": {
       "label": "Windows",
-      "filename": "ContactsFreeShare-SingleEditor-1.266-windows.zip",
-      "download_url": "ContactsFreeShare-SingleEditor-1.266-windows.zip",
+      "filename": "ContactsFreeShare-SingleEditor-1.267-windows.zip",
+      "download_url": "ContactsFreeShare-SingleEditor-1.267-windows.zip",
       "file_id": "",
       "mime_type": "application/zip"
     }
